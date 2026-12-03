@@ -1,0 +1,12 @@
+name: مشكلة / Bug
+description: شيء لا يعمل كما يجب / Something does not work
+labels: [bug]
+body:
+  - type: input
+    attributes: { label: الإصدار / Version, placeholder: "0.1.0" }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: ماذا حدث؟ / What happened?, description: الخطوات وما توقعته / Steps and what you expected }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: لقطة شاشة أو سجل / Screenshot or log, description: "%APPDATA%\\com.uni.unisched\\logs" }

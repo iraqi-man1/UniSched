@@ -1,0 +1,9 @@
+name: اقتراح / Feature
+description: فكرة لتحسين UniSched / An idea for UniSched
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes: { label: الفكرة / The idea }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: لماذا؟ / Why? }

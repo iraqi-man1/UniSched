@@ -1,0 +1,151 @@
+"""SQLite schema and migrations.
+
+Each migration is a list of statements; `user_version` records how many ran.
+Never edit a shipped migration: append a new one.
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+
+MIGRATIONS: list[list[str]] = [
+    [
+        """CREATE TABLE staff (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'teacher'
+                CHECK (role IN ('head','rapporteur','employee','teacher')),
+            specialty TEXT NOT NULL DEFAULT '',
+            exempt INTEGER NOT NULL DEFAULT 0,
+            exempt_reason TEXT NOT NULL DEFAULT '',
+            ground_only INTEGER NOT NULL DEFAULT 0,
+            phone TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        "CREATE UNIQUE INDEX staff_name ON staff(name COLLATE NOCASE)",
+        """CREATE TABLE locations (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        "CREATE UNIQUE INDEX locations_name ON locations(name COLLATE NOCASE)",
+        """CREATE TABLE halls (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+            floor INTEGER NOT NULL DEFAULT 0 CHECK (floor BETWEEN -3 AND 30),
+            proctors_needed INTEGER NOT NULL DEFAULT 2 CHECK (proctors_needed BETWEEN 0 AND 12),
+            notes TEXT NOT NULL DEFAULT '',
+            position INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        """CREATE TABLE hall_rows (
+            id INTEGER PRIMARY KEY,
+            hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+            idx INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'stage'
+                CHECK (kind IN ('stage','subject','specialty','empty')),
+            label TEXT NOT NULL DEFAULT '',
+            seats INTEGER NOT NULL DEFAULT 8 CHECK (seats BETWEEN 0 AND 60),
+            UNIQUE (hall_id, idx)
+        )""",
+        """CREATE TABLE assignments (
+            id INTEGER PRIMARY KEY,
+            hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+            staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+            slot INTEGER NOT NULL,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            UNIQUE (staff_id),
+            UNIQUE (hall_id, slot)
+        )""",
+        """CREATE TABLE activity (
+            id INTEGER PRIMARY KEY,
+            at TEXT NOT NULL DEFAULT (datetime('now')),
+            action TEXT NOT NULL,
+            detail TEXT NOT NULL DEFAULT ''
+        )""",
+        "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+    ],
+]
+
+
+class Database:
+    """One connection shared by the dispatcher, guarded by a lock."""
+
+    def __init__(self, path: Path | str):
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = WAL" if self.path != ":memory:" else "PRAGMA journal_mode = MEMORY")
+        self.lock = threading.RLock()
+        self.migrate()
+
+    def migrate(self) -> None:
+        with self.lock:
+            version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+            for i, statements in enumerate(MIGRATIONS[version:], start=version + 1):
+                self.conn.execute("BEGIN")
+                try:
+                    for s in statements:
+                        self.conn.execute(s)
+                    self.conn.execute(f"PRAGMA user_version = {i}")
+                    self.conn.execute("COMMIT")
+                except Exception:
+                    self.conn.execute("ROLLBACK")
+                    raise
+
+    # helpers -----------------------------------------------------------
+    def all(self, sql: str, args: tuple | list = ()) -> list[dict]:
+        with self.lock:
+            return [dict(r) for r in self.conn.execute(sql, args).fetchall()]
+
+    def one(self, sql: str, args: tuple | list = ()) -> dict | None:
+        with self.lock:
+            r = self.conn.execute(sql, args).fetchone()
+            return dict(r) if r else None
+
+    def scalar(self, sql: str, args: tuple | list = ()):
+        with self.lock:
+            r = self.conn.execute(sql, args).fetchone()
+            return r[0] if r else None
+
+    def run(self, sql: str, args: tuple | list = ()) -> int:
+        with self.lock:
+            cur = self.conn.execute(sql, args)
+            return cur.lastrowid
+
+    def tx(self):
+        return _Tx(self)
+
+    def log(self, action: str, detail: str = "") -> None:
+        self.run("INSERT INTO activity(action, detail) VALUES (?, ?)", (action, detail))
+
+    def close(self) -> None:
+        with self.lock:
+            self.conn.close()
+
+
+class _Tx:
+    def __init__(self, db: Database):
+        self.db = db
+
+    def __enter__(self):
+        self.db.lock.acquire()
+        self.db.conn.execute("BEGIN")
+        return self.db
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            self.db.conn.execute("ROLLBACK" if exc_type else "COMMIT")
+        finally:
+            self.db.lock.release()
+        return False

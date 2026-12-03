@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  engine-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install
+        working-directory: engine
+        run: pip install -e ".[dev]" -c constraints.txt
+      - name: pytest
+        working-directory: engine
+        run: python -m pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - working-directory: app
+        run: npm ci
+      - name: Type-check and build
+        working-directory: app
+        run: npm run build
+
+  windows-installer:
+    needs: [engine-tests, frontend]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: app/src-tauri }
+      - name: Freeze the engine
+        run: ./scripts/build-engine.ps1
+        shell: pwsh
+      - name: Smoke-test the frozen engine
+        run: python scripts/smoke-engine.py app/src-tauri/resources/engine/unisched-engine.exe
+      - name: Check the C++ runtime is bundled
+        shell: pwsh
+        run: |
+          $dlls = Get-ChildItem -Recurse app/src-tauri/resources/engine -Include vcruntime140.dll, msvcp140.dll
+          if (-not ($dlls | Where-Object Name -eq "vcruntime140.dll")) { throw "vcruntime140.dll missing" }
+      - working-directory: app
+        run: npm ci
+      - name: Build installers
+        working-directory: app
+        run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers
+          path: |
+            app/src-tauri/target/release/bundle/nsis/*.exe
+            app/src-tauri/target/release/bundle/msi/*.msi
+
+  release:
+    needs: windows-installer
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: installers, path: out }
+      - name: Publish the release if this version has none
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          V=$(python3 -c "import json;print(json.load(open('app/src-tauri/tauri.conf.json'))['version'])")
+          if gh release view "v$V" >/dev/null 2>&1; then echo "v$V already released"; exit 0; fi
+          mkdir -p assets && find out -type f \( -name '*.exe' -o -name '*.msi' \) -exec cp {} assets/ \;
+          (cd assets && sha256sum * > SHA256SUMS.txt)
+          awk -v v="## v$V" '$0==v{f=1;next} /^## v/{f=0} f' CHANGELOG.md > notes.md
+          { echo; echo "<!-- install -->"; echo; cat .github/release-install.md; } >> notes.md
+          gh release create "v$V" assets/* --title "UniSched v$V" --notes-file notes.md

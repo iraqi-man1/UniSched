@@ -1,0 +1,133 @@
+import { isTauri } from "./utils";
+import type {
+  Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
+  ReportSettings, Role, SearchHit, Staff, UpdateInfo,
+} from "./types";
+
+export class EngineError extends Error {
+  constructor(public code: string, message: string, public data: Record<string, unknown> = {}) {
+    super(message);
+  }
+}
+
+type Listener = (down: boolean, detail?: string) => void;
+const listeners = new Set<Listener>();
+export const onEngineState = (fn: Listener) => {
+  listeners.add(fn);
+  return () => { listeners.delete(fn); };
+};
+const setDown = (down: boolean, detail?: string) => listeners.forEach((l) => l(down, detail));
+
+let seq = 0;
+export async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  let reply: { result?: T; error?: { code: string; message: string; data?: Record<string, unknown> } };
+  try {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      reply = await invoke("engine_call", { method, params });
+    } else {
+      const r = await fetch("/rpc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: ++seq, method, params }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      reply = await r.json();
+    }
+  } catch (e) {
+    const detail = e instanceof Error ? e.message : String(e);
+    setDown(true, detail);
+    throw new EngineError("engine_down", detail);
+  }
+  if (reply.error) throw new EngineError(reply.error.code, reply.error.message, reply.error.data ?? {});
+  return reply.result as T;
+}
+
+export async function restartEngine() {
+  if (isTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("engine_restart");
+  }
+  await call("app.ping");
+  setDown(false);
+}
+
+type Exported = { path?: string; file_name: string; bytes: number; base64?: string };
+
+export const api = {
+  ping: () => call<{ ok: boolean; version: string }>("app.ping"),
+  dashboard: () => call<Dashboard>("app.dashboard"),
+  navBadges: () => call<Record<string, number>>("app.navBadges"),
+  search: (query: string) => call<SearchHit[]>("app.search", { query }),
+  systemInfo: () => call<Record<string, string | boolean>>("app.systemInfo"),
+
+  staff: {
+    list: (p: { query?: string; role?: Role | ""; status?: string } = {}) => call<Staff[]>("staff.list", p),
+    create: (data: Partial<Staff>) => call<Staff>("staff.create", { data }),
+    update: (id: number, data: Partial<Staff>) => call<Staff>("staff.update", { id, data }),
+    setExempt: (ids: number[], exempt: boolean, reason = "") =>
+      call<{ changed: number; unassigned: number }>("staff.setExempt", { ids, exempt, reason }),
+    delete: (ids: number[]) => call<{ deleted: number; snapshot: unknown[] }>("staff.delete", { ids }),
+    restore: (snapshot: unknown[]) => call<{ restored: number }>("staff.restore", { snapshot }),
+    import: (rows: Record<string, unknown>[]) =>
+      call<{ added: number; skipped: { row: number; name: string; code: string }[] }>("staff.import", { rows }),
+  },
+  locations: {
+    list: () => call<Location[]>("locations.list"),
+    create: (name: string, notes = "") => call<Location>("locations.create", { name, notes }),
+    update: (id: number, p: { name?: string; notes?: string }) => call<Location>("locations.update", { id, ...p }),
+    delete: (id: number, delete_halls = false) =>
+      call<{ deleted: number; halls_deleted: number }>("locations.delete", { id, delete_halls }),
+    moveHalls: (hall_ids: number[], location_id: number | null) => call("locations.moveHalls", { hall_ids, location_id }),
+    reorder: (ids: number[]) => call("locations.reorder", { ids }),
+  },
+  halls: {
+    list: (location_id?: number) => call<Hall[]>("halls.list", location_id ? { location_id } : {}),
+    get: (id: number) => call<Hall>("halls.get", { id }),
+    create: (data: Partial<Hall>) => call<Hall>("halls.create", { data }),
+    createMany: (p: { count: number; prefix?: string; proctors_needed?: number; rows?: HallRow[]; start?: number; location_id?: number | null; floor?: number }) =>
+      call<{ created: number; ids: number[] }>("halls.createMany", p),
+    update: (id: number, data: Partial<Hall>) => call<Hall>("halls.update", { id, data }),
+    duplicate: (id: number) => call<Hall>("halls.duplicate", { id }),
+    applyStructure: (source_id: number, target_ids: number[]) =>
+      call<{ updated: number }>("halls.applyStructure", { source_id, target_ids }),
+    reorder: (ids: number[]) => call("halls.reorder", { ids }),
+    delete: (ids: number[]) => call<{ deleted: number; snapshot: unknown[] }>("halls.delete", { ids }),
+    restore: (snapshot: unknown[]) => call("halls.restore", { snapshot }),
+    suggestions: () => call<{ subject: string[]; specialty: string[] }>("halls.suggestions"),
+  },
+  dist: {
+    summary: () => call<DistSummary>("dist.summary"),
+    candidates: (hall_id?: number, query = "") => call<Candidate[]>("dist.candidates", { hall_id, query }),
+    assign: (hall_id: number, staff_id: number, slot?: number, move = false) =>
+      call<{ ok: boolean; slot: number; moved_from: string | null }>("dist.assign", { hall_id, staff_id, slot, move }),
+    unassign: (staff_id: number) => call<{ previous: Assignment | null }>("dist.unassign", { staff_id }),
+    auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean }) =>
+      call<{ filled: number; summary: DistSummary; previous: Assignment[] }>("dist.auto", p),
+    clear: (hall_ids?: number[]) => call<{ cleared: number; previous: Assignment[] }>("dist.clear", { hall_ids }),
+    restore: (assignments: Assignment[]) => call("dist.restore", { assignments }),
+  },
+  reports: {
+    settings: () => call<ReportSettings>("reports.settings"),
+    save: (settings: Partial<ReportSettings>) => call<ReportSettings>("reports.saveSettings", { settings }),
+    reset: () => call<ReportSettings>("reports.resetSettings"),
+    setLogo: (slot: "logo" | "logo2", data: string | null) => call<ReportSettings>("reports.setLogo", { slot, data }),
+    preview: (kind: ReportKind, settings?: Partial<ReportSettings>, max_pages = 6) =>
+      call<{ pages: string[]; total: number }>("reports.preview", { kind, settings, max_pages }),
+    export: (kind: ReportKind, format: "pdf" | "docx", path?: string) => call<Exported>("reports.export", { kind, format, path }),
+    exportExcel: (path?: string) => call<Exported>("reports.exportExcel", { path }),
+  },
+  data: {
+    backup: (path?: string) => call<Exported>("data.backup", { path }),
+    restore: (p: { path?: string; data?: string }) => call<{ ok: boolean; safety_copy: string }>("data.restore", p),
+    activity: (limit = 100) => call<{ id: number; at: string; action: string; detail: string }[]>("data.activity", { limit }),
+    reset: () => call<{ ok: boolean; safety_copy: string }>("data.reset"),
+  },
+  demo: () => call<{ staff: number; halls: number; filled: number }>("demo.load"),
+  updates: {
+    check: (force = false) => call<UpdateInfo>("updates.check", { force }),
+    download: (version?: string) => call<DownloadStatus>("updates.download", { version }),
+    status: () => call<DownloadStatus>("updates.status"),
+    cancel: () => call("updates.cancel"),
+  },
+};
