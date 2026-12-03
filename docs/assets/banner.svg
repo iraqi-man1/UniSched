@@ -26,7 +26,7 @@
   <text x="70" y="150" font-size="76" font-weight="700" fill="url(#name)">UniSched</text>
   <rect x="72" y="168" width="150" height="4" rx="2" fill="#e6c36a"/>
   <text x="70" y="212" font-size="22" fill="#d9e6de">Exam invigilation, hall by hall — offline.</text>
-  <text x="70" y="246" font-size="22" fill="#d9e6de" direction="rtl" unicode-bidi="plaintext" text-anchor="start">توزيع المراقبين على القاعات — بدون إنترنت</text>
+  <text x="70" y="246" font-size="22" fill="#d9e6de" direction="rtl" text-anchor="end">توزيع المراقبين على القاعات — بدون إنترنت</text>
   <g transform="translate(70,272)">
     <rect width="96" height="30" rx="15" class="chip"/><text x="48" y="20" text-anchor="middle" class="ct">OFFLINE</text>
     <rect x="108" width="160" height="30" rx="15" class="chip"/><text x="188" y="20" text-anchor="middle" class="ct">عربي · ENGLISH</text>
