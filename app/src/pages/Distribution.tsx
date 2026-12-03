@@ -37,7 +37,7 @@ export default function DistributionPage({ id }: { id?: string }) {
   const [autoOpen, setAutoOpen] = useState(false);
   const [celebrate, setCelebrate] = useState<{ filled: number; open: number } | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
-  // a name dragged out of a hall (the free list sets nothing here): where it comes from
+  // the name being dragged and the hall it comes from (0: the free list)
   const [dragging, setDragging] = useState<{ id: number; hall: number } | null>(null);
   const [overSlot, setOverSlot] = useState<string | null>(null);
   const [freeQuery, setFreeQuery] = useState("");
@@ -79,15 +79,23 @@ export default function DistributionPage({ id }: { id?: string }) {
     }
   };
 
-  /** Drop a name from one hall onto another hall, or onto a taken place there to swap the two people. */
-  const moveTo = async (hall: Hall, staffId: number, slot?: number) => {
+  /** Drop a name on a hall: from the free list or from another hall. On a full hall the hall takes one more
+   *  invigilator (2 becomes 3); on a taken place the two people swap. Undo puts everything back. */
+  const dropPerson = async (hall: Hall, staffId: number, slot?: number) => {
     const previous = every.flatMap((h) => h.proctors.map((p) => ({ hall_id: h.id, staff_id: p.id, slot: p.slot })));
-    const name = every.flatMap((h) => h.proctors).find((p) => p.id === staffId)?.name ?? "";
+    const name = every.flatMap((h) => h.proctors).find((p) => p.id === staffId)?.name
+      ?? free.data?.find((c) => c.id === staffId)?.name ?? "";
     try {
-      const r = await api.dist.assign(hall.id, staffId, slot, true);
+      const r = await api.dist.assign(hall.id, staffId, slot, true, slot === undefined);
       dataChanged();
-      toast.success(r.moved_from ? t("dist.moved", { name, from: r.moved_from }) : t("dist.assigned", { name, hall: hall.name }), {
-        label: t("undo"), run: async () => { await api.dist.restore(previous); dataChanged(); },
+      const msg = r.grew_from !== null ? t("dist.grew", { name, hall: hall.name, n: r.grew_from + 1 })
+        : r.moved_from ? t("dist.moved", { name, from: r.moved_from }) : t("dist.assigned", { name, hall: hall.name });
+      toast.success(msg, {
+        label: t("undo"), run: async () => {
+          await api.dist.restore(previous);
+          if (r.grew_from !== null) await api.halls.update(hall.id, { proctors_needed: r.grew_from });
+          dataChanged();
+        },
       });
     } catch (e) { toast.fail(e); }
   };
@@ -98,9 +106,8 @@ export default function DistributionPage({ id }: { id?: string }) {
     const sid = Number(e.dataTransfer.getData("text/staff"));
     const from = Number(e.dataTransfer.getData("text/from-hall"));
     setDragging(null);
-    if (!sid) return;
-    if (from) { if (from !== hall.id) moveTo(hall, sid, slot); }
-    else assign(hall, sid, slot);
+    if (!sid || from === hall.id) return;
+    dropPerson(hall, sid, slot);
   };
 
   const unassign = async (staffId: number, name: string) => {
@@ -169,7 +176,7 @@ export default function DistributionPage({ id }: { id?: string }) {
                       const full = h.proctors.length >= h.proctors_needed;
                       return (
                         <Card key={h.id} data-hall={h.id} style={{ ["--i" as string]: Math.min(i, 10) }}
-                          onDragOver={(e) => { if (!full && dragging?.hall !== h.id) { e.preventDefault(); setDragOver(h.id); } }}
+                          onDragOver={(e) => { if (dragging && dragging.hall !== h.id && (!full || h.proctors_needed < 12)) { e.preventDefault(); setDragOver(h.id); } }}
                           onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver((d) => (d === h.id ? null : d)); }}
                           onDrop={(e) => dropOn(e, h)}
                           onContextMenu={(e) => menu(e, [
@@ -192,7 +199,7 @@ export default function DistributionPage({ id }: { id?: string }) {
                                 <div key={k} draggable title={t("dist.dragHint")}
                                   onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(p.id)); e.dataTransfer.setData("text/from-hall", String(h.id)); e.dataTransfer.effectAllowed = "move"; setDragging({ id: p.id, hall: h.id }); }}
                                   onDragEnd={() => { setDragging(null); setDragOver(null); setOverSlot(null); }}
-                                  onDragOver={(e) => { if (dragging && dragging.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
+                                  onDragOver={(e) => { if (dragging && dragging.hall && dragging.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
                                   onDragLeave={() => setOverSlot((o) => (o === `${h.id}:${k}` ? null : o))}
                                   onDrop={(e) => dropOn(e, h, k + 1)}
                                   className={cn("group flex h-9 cursor-grab items-center gap-2 rounded-md bg-surface-2 px-2.5 text-[13px] transition-[opacity,box-shadow] active:cursor-grabbing",
@@ -208,7 +215,7 @@ export default function DistributionPage({ id }: { id?: string }) {
                                 </div>
                               ) : (
                                 <button key={k} onClick={() => setPicking({ hall: h, slot: k + 1 })}
-                                  onDragOver={(e) => { if (dragging?.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
+                                  onDragOver={(e) => { if (dragging && dragging.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
                                   onDragLeave={() => setOverSlot((o) => (o === `${h.id}:${k}` ? null : o))}
                                   onDrop={(e) => dropOn(e, h, k + 1)}
                                   className={cn("u-press flex h-9 items-center gap-2 rounded-md border border-dashed border-border-strong/80 px-2.5 text-[13px] text-muted hover:border-accent hover:bg-accent-soft hover:text-accent",
@@ -217,7 +224,12 @@ export default function DistributionPage({ id }: { id?: string }) {
                                 </button>
                               );
                             })}
-                            {h.proctors_needed === 0 && <span className="py-1.5 text-center text-[12px] text-muted">—</span>}
+                            {full && dragOver === h.id && !overSlot && (
+                              <div className="flex h-9 items-center gap-2 rounded-md border border-dashed border-accent bg-accent-soft px-2.5 text-[13px] text-accent-strong dark:text-accent">
+                                <span className="tabular w-4 text-[11px]">{h.proctors_needed + 1}</span><Plus className="size-4" />{t("dist.extraPlace")}
+                              </div>
+                            )}
+                            {h.proctors_needed === 0 && !(dragOver === h.id) && <span className="py-1.5 text-center text-[12px] text-muted">—</span>}
                           </div>
                         </Card>
                       );
@@ -243,7 +255,8 @@ export default function DistributionPage({ id }: { id?: string }) {
               <div className="max-h-[60vh] overflow-auto p-2">
                 {!freePeople.length && <p className="p-3 text-center text-[12.5px] text-muted">{t("dist.noneFree")}</p>}
                 {freePeople.map((c) => (
-                  <div key={c.id} draggable onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(c.id)); e.dataTransfer.effectAllowed = "move"; }}
+                  <div key={c.id} draggable onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(c.id)); e.dataTransfer.effectAllowed = "move"; setDragging({ id: c.id, hall: 0 }); }}
+                    onDragEnd={() => { setDragging(null); setDragOver(null); setOverSlot(null); }}
                     className="flex cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-2 active:cursor-grabbing">
                     <GripVertical className="size-3.5 shrink-0 text-muted/60" />
                     <span className="min-w-0 flex-1 truncate">{c.name}</span>

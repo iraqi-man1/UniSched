@@ -307,3 +307,21 @@ def test_inactive_halls_and_locations(d):
     assert r["filled"] == 1 and len(call(d, "halls.get", id=b["id"])["proctors"]) == 0
     # the printout lists only halls in the exam
     assert [h["name"] for h in call(d, "halls.list", live_only=True)] == ["A", "B"]
+
+
+def test_drop_on_full_hall_adds_a_place(d):
+    loc = call(d, "locations.create", name="L")
+    a = call(d, "halls.create", data={"name": "A", "location_id": loc["id"], "floor": 0, "proctors_needed": 2})
+    b = call(d, "halls.create", data={"name": "B", "location_id": loc["id"], "floor": 0, "proctors_needed": 1})
+    ids = [call(d, "staff.create", data={"name": f"P{i}", "role": "teacher"})["id"] for i in range(3)]
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[0])
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[1])
+    call(d, "dist.assign", hall_id=b["id"], staff_id=ids[2])
+    with pytest.raises(ServiceError) as e:
+        call(d, "dist.assign", hall_id=a["id"], staff_id=ids[2], move=True)
+    assert e.value.code == "hall_full"
+    r = call(d, "dist.assign", hall_id=a["id"], staff_id=ids[2], move=True, grow=True)
+    assert r["grew_from"] == 2 and r["slot"] == 3 and r["moved_from"] == "B"
+    halls = {h["name"]: h for h in call(d, "halls.list")}
+    assert halls["A"]["proctors_needed"] == 3 and len(halls["A"]["proctors"]) == 3
+    assert halls["B"]["proctors"] == []

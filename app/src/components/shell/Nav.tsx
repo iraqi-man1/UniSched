@@ -75,13 +75,11 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
   const [level, setLevel] = useState(0); // 0 full … 4 icons only
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
   const animate = useGlideAfterFonts();
-  const [wide, setWide] = useState(() => innerWidth >= 1536);
   const [fontsReady, setFontsReady] = useState(false);
 
   const measure = useCallback(() => {
     const box = wrap.current, row = items.current;
     if (!box || !row) return;
-    setWide(innerWidth >= 1536);
     // try from the most generous level and go down until it fits
     let l = 0;
     const fits = () => row.scrollWidth <= box.clientWidth + 1;
@@ -121,7 +119,11 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
       {/* window controls always sit on the right edge, as in Windows: in Arabic that is the start of the bar */}
       {dir === "rtl" && <WindowControls className="me-3 h-14" />}
       <div {...dragProps} className="flex shrink-0 items-center gap-2.5 pe-4">
-        <span className="pointer-events-none font-kufi text-[18px] font-bold text-sidebar-strong">UniSched</span>
+        {/* just the name, with the version under it */}
+        <span className="pointer-events-none grid leading-none">
+          <span className="font-kufi text-[17px] font-bold text-sidebar-strong">UniSched</span>
+          <span className="mt-1 text-[10.5px] text-sidebar-muted">v{version}</span>
+        </span>
       </div>
       <div ref={wrap} {...dragProps} className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden">
         <div ref={items} className="relative flex items-center" data-level={level}>
@@ -174,9 +176,6 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
           </button>
         )}
         <ThemeToggle />
-        {wide && (
-          <span dir="ltr" className="pointer-events-none mx-2 border-s border-sidebar-line ps-3 text-[11px] text-sidebar-muted">v{version}</span>
-        )}
         {dir === "ltr" && <WindowControls className="ms-1 h-14" />}
       </div>
     </header>
@@ -230,7 +229,7 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
       {icons ? <div className="h-4" /> : (
         <div className="px-4 pt-5 pb-4">
           <div className="font-kufi text-[19px] font-bold leading-tight text-sidebar-strong">UniSched</div>
-          <div className="truncate text-[11px] text-sidebar-muted">{t("tagline")}</div>
+          <div className="text-[11px] text-sidebar-muted">v{version}</div>
         </div>
       )}
       <div className={cn("px-3 pb-3", icons && "px-2")}>
@@ -275,7 +274,6 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
         {updateAvailable && (
           <button title={t("update")} onClick={() => navigate("updates")} className="u-pop grid size-8 place-items-center rounded-md text-accent-on-dark hover:bg-sidebar-hover"><ArrowDownCircle className="size-4" /></button>
         )}
-        {!icons && <span dir="ltr" className="ms-auto text-[11px] text-sidebar-muted">v{version}</span>}
       </div>
       <div onPointerDown={startResize} className="absolute inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent-on-dark/40"
         style={{ [side === "start" ? "insetInlineEnd" : "insetInlineStart"]: -3 }} />

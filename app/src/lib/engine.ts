@@ -104,8 +104,9 @@ export const api = {
   dist: {
     summary: () => call<DistSummary>("dist.summary"),
     candidates: (hall_id?: number, query = "") => call<Candidate[]>("dist.candidates", { hall_id, query }),
-    assign: (hall_id: number, staff_id: number, slot?: number, move = false) =>
-      call<{ ok: boolean; slot: number; moved_from: string | null }>("dist.assign", { hall_id, staff_id, slot, move }),
+    /** grow: a full hall takes one more invigilator (its count goes up by one) */
+    assign: (hall_id: number, staff_id: number, slot?: number, move = false, grow = false) =>
+      call<{ ok: boolean; slot: number; moved_from: string | null; grew_from: number | null }>("dist.assign", { hall_id, staff_id, slot, move, grow }),
     unassign: (staff_id: number) => call<{ previous: Assignment | null }>("dist.unassign", { staff_id }),
     auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean; location_ids?: number[] | null }) =>
       call<{ filled: number; unfilled: number; summary: DistSummary; previous: Assignment[] }>("dist.auto", p),

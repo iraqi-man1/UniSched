@@ -24,6 +24,8 @@ LIVE = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
           (SELECT 1 FROM locations l WHERE l.id = h.location_id AND l.active = 1))"""
 
 
+MAX_PROCTORS = 12  # as in the halls table
+
 def _norm(text: str | None) -> str:
     t = (text or "").strip().lower()
     for a, b in (("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ة", "ه"), ("ى", "ي"), ("ـ", "")):
@@ -138,8 +140,10 @@ def candidates(ctx, hall_id: int | None = None, query: str = "") -> list[dict]:
     return rows
 
 
-def assign(ctx, hall_id: int, staff_id: int, slot: int | None = None, move: bool = False) -> dict:
-    """Put a person in a hall. With move=True a person already elsewhere is moved here."""
+def assign(ctx, hall_id: int, staff_id: int, slot: int | None = None, move: bool = False,
+           grow: bool = False) -> dict:
+    """Put a person in a hall. With move=True a person already elsewhere is moved here.
+    With grow=True a full hall gets one more place for them (its invigilator count goes up by one)."""
     h = _hall(ctx, hall_id)
     s = ctx.db.one("SELECT id, name, exempt, ground_only FROM staff WHERE id = ?", (staff_id,))
     if not s:
@@ -165,13 +169,20 @@ def assign(ctx, hall_id: int, staff_id: int, slot: int | None = None, move: bool
         raise ServiceError("already_assigned", "Already in another hall",
                            {"name": s["name"], "hall": current["hall_name"], "hall_id": current["hall_id"]})
     taken = {r["slot"] for r in ctx.db.all("SELECT slot FROM assignments WHERE hall_id = ?", (hall_id,))}
+    grew_from = None
     if slot is None:
         slot = next((i for i in range(1, h["proctors_needed"] + 1) if i not in taken), None)
+        if slot is None and grow and h["proctors_needed"] < MAX_PROCTORS:
+            grew_from = h["proctors_needed"]
+            slot = grew_from + 1
         if slot is None:
             raise ServiceError("hall_full", "This hall has all its invigilators", {"hall": h["name"]})
     elif not 1 <= slot <= h["proctors_needed"]:
         raise ServiceError("bad_slot", "No such place in this hall")
     with ctx.db.tx() as db:
+        if grew_from is not None:
+            db.conn.execute("UPDATE halls SET proctors_needed = ?, updated_at = datetime('now') WHERE id = ?",
+                            (slot, hall_id))
         replaced = db.conn.execute(
             "SELECT staff_id FROM assignments WHERE hall_id = ? AND slot = ?", (hall_id, slot)).fetchone()
         if replaced:
@@ -190,7 +201,7 @@ def assign(ctx, hall_id: int, staff_id: int, slot: int | None = None, move: bool
         db.conn.execute("INSERT INTO assignments (hall_id, staff_id, slot) VALUES (?,?,?)", (hall_id, staff_id, slot))
     ctx.db.log("assign", f"{s['name']} -> {h['name']}")
     return {"ok": True, "slot": slot, "moved_from": current["hall_name"] if current else None,
-            "replaced": replaced[0] if replaced else None}
+            "replaced": replaced[0] if replaced else None, "grew_from": grew_from}
 
 
 def unassign(ctx, staff_id: int) -> dict:
