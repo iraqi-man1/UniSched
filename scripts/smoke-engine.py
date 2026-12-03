@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows CI console is cp1252
 exe = sys.argv[1]
 data = tempfile.mkdtemp()
 p = subprocess.Popen([exe, "--stdio", "--data-dir", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
