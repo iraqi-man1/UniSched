@@ -2,8 +2,16 @@
 
 A hall is a stack of rows (front to back). Each row says who sits in it: a
 stage (first, second…), a subject, or a specialty, plus its seat count.
+
+With the invigilator rule on, a hall's invigilator count follows its number of
+students ("from 61 students: 3"), unless that hall's count was set by hand.
+A big hall can be split into sectors: each sector is a hall of its own (its
+rows, its invigilators) that remembers the hall it came from, so they can be
+merged back.
 """
 from __future__ import annotations
+
+import json
 
 from . import sessions
 from .errors import ServiceError
@@ -29,6 +37,7 @@ def _proctors(ctx, hall_id: int) -> list[dict]:
 def _full(ctx, hall: dict) -> dict:
     hall["active"] = bool(hall["active"])
     hall["location_active"] = bool(hall["location_active"])
+    hall["proctors_auto"] = bool(hall["proctors_auto"])
     hall["in_session"] = bool(hall["in_session"])  # the open session uses it
     hall["live"] = hall["active"] and hall["location_active"] and hall["in_session"]  # takes part in the exam
     hall["rows"] = _rows(ctx, hall["id"])
@@ -82,6 +91,8 @@ def _clean(data: dict, partial: bool = False) -> dict:
         d["floor"] = f
     if "location_id" in data:
         d["location_id"] = int(data["location_id"]) if data["location_id"] else None
+    if "proctors_auto" in data:
+        d["proctors_auto"] = 1 if data["proctors_auto"] else 0
     if "proctors_needed" in data:
         try:
             n = int(data["proctors_needed"])
@@ -165,6 +176,7 @@ def create(ctx, data: dict) -> dict:
         cur = db.conn.execute(f"INSERT INTO halls ({cols}) VALUES ({marks})", [*d.values(), pos])
         hall_id = cur.lastrowid
         _write_rows(db, hall_id, rows)
+        _follow_rule(ctx, db, [hall_id])
     ctx.db.log("hall.create", d["name"])
     return get(ctx, hall_id)
 
@@ -201,6 +213,7 @@ def update(ctx, id: int, data: dict) -> dict:
             _write_rows(db, id, rows)
         if "proctors_needed" in d:
             _trim_slots(db, id, d["proctors_needed"])
+        _follow_rule(ctx, db, [id])
         if "floor" in d:
             _enforce_floor(db, id)
     ctx.db.log("hall.update", str(id))
@@ -228,6 +241,7 @@ def apply_structure(ctx, source_id: int, target_ids: list[int]) -> dict:
             db.conn.execute("UPDATE halls SET proctors_needed = ?, updated_at = datetime('now') WHERE id = ?",
                             (src["proctors_needed"], t))
             _trim_slots(db, t, src["proctors_needed"])
+            _follow_rule(ctx, db, [t])
             n += 1
     ctx.db.log("hall.apply_structure", f"{source_id} -> {n}")
     return {"updated": n}
@@ -259,11 +273,13 @@ def restore(ctx, snapshot: list[dict]) -> dict:
             if db.conn.execute("SELECT 1 FROM halls WHERE id = ?", (h["id"],)).fetchone():
                 continue
             db.conn.execute(
-                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active, proctors_auto, group_id, group_name) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (h["id"], h["name"], h.get("location_id") if h.get("location_id") and db.conn.execute(
                     "SELECT 1 FROM locations WHERE id = ?", (h["location_id"],)).fetchone() else None,
                  h.get("floor", 0), h["proctors_needed"], h.get("notes", ""), h.get("position", 0),
-                 1 if h.get("active", True) else 0),
+                 1 if h.get("active", True) else 0, 1 if h.get("proctors_auto", True) else 0,
+                 h.get("group_id"), h.get("group_name", "")),
             )
             _write_rows(db, h["id"], _clean_rows(h.get("rows", [])))
             for p in h.get("proctors", []):
@@ -284,3 +300,179 @@ def suggestions(ctx) -> dict:
     out["specialty"] = sorted(set(out["specialty"]) | {
         r["specialty"] for r in ctx.db.all("SELECT DISTINCT specialty FROM staff WHERE specialty <> ''")})
     return out
+
+
+# ---- invigilators from the number of students ----------------------------------------
+RULE_KEY = "proctor_rule"
+RULE_DEFAULT = {"enabled": False, "tiers": [{"from": 1, "n": 2}, {"from": 61, "n": 3}, {"from": 101, "n": 4},
+                                            {"from": 151, "n": 5}]}
+
+
+def proctor_rule(ctx) -> dict:
+    raw = ctx.db.scalar("SELECT value FROM kv WHERE key = ?", (RULE_KEY,))
+    try:
+        r = json.loads(raw) if raw else {}
+    except ValueError:
+        r = {}
+    return {"enabled": bool(r.get("enabled", RULE_DEFAULT["enabled"])),
+            "tiers": r.get("tiers") or [dict(t) for t in RULE_DEFAULT["tiers"]]}
+
+
+def needed_for(rule: dict, seats: int) -> int | None:
+    """Invigilators for a hall of `seats` students; None for a hall with no seats yet."""
+    if seats <= 0 or not rule["tiers"]:
+        return None
+    n = rule["tiers"][0]["n"]
+    for t in rule["tiers"]:
+        if seats >= t["from"]:
+            n = t["n"]
+    return n
+
+
+def _follow_rule(ctx, db, hall_ids=None) -> list[dict]:
+    """Set the count of halls that follow the rule; returns the invigilators that lost their place."""
+    rule = proctor_rule(ctx)
+    if not rule["enabled"]:
+        return []
+    sql = """SELECT h.id, h.proctors_needed, COALESCE((SELECT SUM(seats) FROM hall_rows r WHERE r.hall_id = h.id), 0) AS seats
+             FROM halls h WHERE h.proctors_auto = 1"""
+    args: list = []
+    if hall_ids is not None:
+        if not hall_ids:
+            return []
+        sql += f" AND h.id IN ({','.join('?' for _ in hall_ids)})"
+        args = [int(i) for i in hall_ids]
+    freed: list[dict] = []
+    for h in db.conn.execute(sql, args).fetchall():
+        n = needed_for(rule, h["seats"])
+        if n is None or n == h["proctors_needed"]:
+            continue
+        freed += [dict(x) for x in db.conn.execute(
+            "SELECT hall_id, staff_id, slot, head FROM assignments WHERE hall_id = ? AND slot > ?", (h["id"], n))]
+        db.conn.execute("UPDATE halls SET proctors_needed = ?, updated_at = datetime('now') WHERE id = ?", (n, h["id"]))
+        _trim_slots(db, h["id"], n)
+    return freed
+
+
+def set_proctor_rule(ctx, enabled: bool | None = None, tiers: list | None = None, reset_manual: bool = False) -> dict:
+    """Save the rule and apply it. reset_manual makes halls set by hand follow it again."""
+    r = proctor_rule(ctx)
+    if enabled is not None:
+        r["enabled"] = bool(enabled)
+    if tiers is not None:
+        clean = {}
+        for t in tiers:
+            try:
+                f, n = int(t["from"]), int(t["n"])
+            except (KeyError, TypeError, ValueError):
+                raise ServiceError("bad_rule", "Each step needs a number of students and of invigilators")
+            if not 1 <= f <= 5000 or not 0 <= n <= 12:
+                raise ServiceError("bad_rule", "Students from 1, invigilators 0 to 12")
+            clean[f] = n
+        if not clean:
+            raise ServiceError("bad_rule", "Add at least one step")
+        r["tiers"] = [{"from": f, "n": clean[f]} for f in sorted(clean)]
+    before = {h["id"]: h["proctors_needed"] for h in ctx.db.all("SELECT id, proctors_needed FROM halls")}
+    with ctx.db.tx() as db:
+        db.conn.execute("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        (RULE_KEY, json.dumps(r)))
+        if reset_manual:
+            db.conn.execute("UPDATE halls SET proctors_auto = 1")
+        freed = _follow_rule(ctx, db)
+    after = {h["id"]: h["proctors_needed"] for h in ctx.db.all("SELECT id, proctors_needed FROM halls")}
+    ctx.db.log("hall.proctor_rule", "on" if r["enabled"] else "off")
+    return {"rule": r, "changed": sum(1 for i in after if after[i] != before.get(i)), "freed": len(freed),
+            "previous": freed, "counts": before}
+
+
+# ---- sectors ---------------------------------------------------------------------------
+def split(ctx, id: int, sectors: list) -> dict:
+    """Split a hall into sectors. sectors: [{"name": "القطاع أ", "rows": 4}, ...] in row order;
+    their row counts add up to the hall's rows. The hall becomes the first sector."""
+    h = get(ctx, int(id))
+    if h["group_id"]:
+        raise ServiceError("already_split", "This hall is already a sector", {"hall": h["name"]})
+    if not isinstance(sectors, list) or not 2 <= len(sectors) <= 8:
+        raise ServiceError("bad_sectors", "Between 2 and 8 sectors")
+    counts, names = [], []
+    for s in sectors:
+        name = " ".join(str(s.get("name", "")).split())[:40]
+        try:
+            n = int(s.get("rows", 0))
+        except (TypeError, ValueError):
+            n = -1
+        if not name or n < 1:
+            raise ServiceError("bad_sectors", "Every sector needs a name and at least one row")
+        counts.append(n)
+        names.append(name)
+    if len(set(names)) != len(names):
+        raise ServiceError("bad_sectors", "Sector names must differ")
+    rows = _clean_rows(h["rows"])
+    if sum(counts) != len(rows):
+        raise ServiceError("bad_sectors", "The sectors' rows must add up to the hall's rows", {"rows": len(rows)})
+    chunks, i = [], 0
+    for n in counts:
+        chunks.append(rows[i:i + n])
+        i += n
+    total = sum(r["seats"] for r in rows) or 1
+    base = h["name"]
+    rule = proctor_rule(ctx)
+
+    def needed(chunk):
+        seats = sum(r["seats"] for r in chunk)
+        if rule["enabled"] and h["proctors_auto"]:
+            n = needed_for(rule, seats)
+            if n is not None:
+                return n
+        return max(1, min(12, round(h["proctors_needed"] * seats / total))) if h["proctors_needed"] else 0
+
+    ids = [h["id"]]
+    with ctx.db.tx() as db:
+        db.conn.execute("""UPDATE halls SET name = ?, group_id = ?, group_name = ?, proctors_needed = ?,
+                           updated_at = datetime('now') WHERE id = ?""",
+                        (f"{base} — {names[0]}", h["id"], base, needed(chunks[0]), h["id"]))
+        _write_rows(db, h["id"], chunks[0])
+        _trim_slots(db, h["id"], needed(chunks[0]))
+        for name, chunk in zip(names[1:], chunks[1:]):
+            new = db.conn.execute(
+                """INSERT INTO halls (name, location_id, floor, proctors_needed, notes, position, active,
+                                      proctors_auto, group_id, group_name)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (f"{base} — {name}", h["location_id"], h["floor"], needed(chunk), h["notes"], h["position"],
+                 1 if h["active"] else 0, 1 if h["proctors_auto"] else 0, h["id"], base)).lastrowid
+            _write_rows(db, new, chunk)
+            ids.append(new)
+        # sessions that pick their halls keep the whole hall: every sector
+        db.conn.executemany("INSERT OR IGNORE INTO session_halls (session_id, hall_id) SELECT session_id, ? "
+                            "FROM session_halls WHERE hall_id = ?", [(n, h["id"]) for n in ids[1:]])
+    ctx.db.log("hall.split", f"{base}: {len(ids)}")
+    return {"ids": ids, "halls": [get(ctx, i) for i in ids]}
+
+
+def merge(ctx, id: int) -> dict:
+    """Put a split hall back together: the first sector takes every row and the others are removed."""
+    h = get(ctx, int(id))
+    if not h["group_id"]:
+        raise ServiceError("not_split", "This hall is not split into sectors")
+    members = ctx.db.all("SELECT id FROM halls WHERE group_id = ? ORDER BY position, id", (h["group_id"],))
+    first = next((m["id"] for m in members if m["id"] == h["group_id"]), members[0]["id"])
+    order = [first] + [m["id"] for m in members if m["id"] != first]
+    rows, needed = [], 0
+    for i in order:
+        g = get(ctx, i)
+        rows += _clean_rows(g["rows"])
+        needed += g["proctors_needed"]
+    if len(rows) > MAX_ROWS:
+        raise ServiceError("too_many_rows", f"At most {MAX_ROWS} rows", {"max": MAX_ROWS})
+    others = order[1:]
+    marks = ",".join("?" for _ in others)
+    freed = ctx.db.scalar(f"SELECT COUNT(*) FROM assignments WHERE hall_id IN ({marks})", others) if others else 0
+    with ctx.db.tx() as db:
+        db.conn.execute("""UPDATE halls SET name = ?, group_id = NULL, group_name = '', proctors_needed = ?,
+                           updated_at = datetime('now') WHERE id = ?""", (h["group_name"] or h["name"], min(12, needed), first))
+        _write_rows(db, first, rows)
+        if others:
+            db.conn.execute(f"DELETE FROM halls WHERE id IN ({marks})", others)
+        _follow_rule(ctx, db, [first])
+    ctx.db.log("hall.merge", h["group_name"])
+    return {"hall": get(ctx, first), "removed": len(others), "freed": freed}

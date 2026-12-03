@@ -2,7 +2,7 @@ import { isTauri } from "./utils";
 import type {
   DistRules, Absence, ExamInfo, Period, SessionState, Stats,
   Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
-  ReportSettings, Role, SearchHit, Staff, UpdateInfo,
+  ReportSettings, Role, SearchHit, Staff, UpdateInfo, ProctorRule, ProctorTier,
 } from "./types";
 
 export class EngineError extends Error {
@@ -100,6 +100,12 @@ export const api = {
     suggestions: () => call<{ subject: string[]; specialty: string[] }>("halls.suggestions"),
     setActive: (ids: number[], active: boolean) =>
       call<{ updated: number; freed: number; previous: Assignment[] }>("halls.setActive", { ids, active }),
+    proctorRule: () => call<ProctorRule>("halls.proctorRule"),
+    setProctorRule: (p: { enabled?: boolean; tiers?: ProctorTier[]; reset_manual?: boolean }) =>
+      call<{ rule: ProctorRule; changed: number; freed: number; previous: Assignment[] }>("halls.setProctorRule", p),
+    /** sectors in row order; their rows add up to the hall's rows */
+    split: (id: number, sectors: { name: string; rows: number }[]) => call<{ ids: number[]; halls: Hall[] }>("halls.split", { id, sectors }),
+    merge: (id: number) => call<{ hall: Hall; removed: number; freed: number }>("halls.merge", { id }),
   },
   dist: {
     summary: () => call<DistSummary>("dist.summary"),

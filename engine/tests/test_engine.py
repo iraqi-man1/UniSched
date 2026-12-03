@@ -509,3 +509,66 @@ def test_each_session_uses_its_own_halls(d):
     # a copy keeps the halls of the session it copies
     c = call(d, "sessions.create", day="2026-12-07", period="evening", copy_from=s2["session"]["id"])
     assert c["session"]["hall_ids"] == [a["id"]] and c["session"]["filled"] == 2
+
+
+def _rows(n, seats=10):
+    return [{"kind": "stage", "label": "الأولى", "seats": seats} for _ in range(n)]
+
+
+def test_invigilators_follow_the_number_of_students(d):
+    small = call(d, "halls.create", data={"name": "S", "rows": _rows(4), "proctors_needed": 2})  # 40
+    big = call(d, "halls.create", data={"name": "B", "rows": _rows(12), "proctors_needed": 2})  # 120
+    hand = call(d, "halls.create", data={"name": "H", "rows": _rows(12), "proctors_needed": 6, "proctors_auto": False})
+    assert call(d, "halls.proctorRule")["enabled"] is False
+    r = call(d, "halls.setProctorRule", enabled=True,
+             tiers=[{"from": 1, "n": 2}, {"from": 61, "n": 3}, {"from": 101, "n": 4}])
+    assert r["changed"] == 1
+    n = {h["name"]: h["proctors_needed"] for h in call(d, "halls.list")}
+    assert n == {"S": 2, "B": 4, "H": 6}  # H was set by hand
+    # changing the rows follows the rule
+    call(d, "halls.update", id=small["id"], data={"rows": _rows(7)})  # 70
+    assert call(d, "halls.get", id=small["id"])["proctors_needed"] == 3
+    # a new hall follows it from the start
+    assert call(d, "halls.create", data={"name": "N", "rows": _rows(11)})["proctors_needed"] == 4
+    # a lower count frees the extra invigilators
+    ids = [call(d, "staff.create", data={"name": f"P{i}", "role": "teacher"})["id"] for i in range(4)]
+    for i in ids:
+        call(d, "dist.assign", hall_id=big["id"], staff_id=i)
+    r = call(d, "halls.setProctorRule", tiers=[{"from": 1, "n": 2}])
+    assert r["freed"] == 2 and call(d, "halls.get", id=big["id"])["proctors_needed"] == 2
+    assert call(d, "halls.setProctorRule", reset_manual=True)["changed"] == 1  # H too now
+    with pytest.raises(ServiceError) as e:
+        call(d, "halls.setProctorRule", tiers=[{"from": 0, "n": 2}])
+    assert e.value.code == "bad_rule"
+    assert hand["proctors_auto"] is False
+
+
+def test_split_a_big_hall_into_sectors_and_merge(d):
+    rows = _rows(6, 9)
+    h = call(d, "halls.create", data={"name": "القاعة الكبرى", "rows": rows, "proctors_needed": 6})
+    other = call(d, "halls.create", data={"name": "X", "rows": _rows(2)})
+    first = call(d, "sessions.state")["session"]["id"]
+    call(d, "sessions.update", id=first, hall_ids=[h["id"]])  # this session picks the big hall only
+    ids = [call(d, "staff.create", data={"name": f"P{i}", "role": "teacher"})["id"] for i in range(6)]
+    for i in ids:
+        call(d, "dist.assign", hall_id=h["id"], staff_id=i)
+    r = call(d, "halls.split", id=h["id"], sectors=[{"name": "القطاع أ", "rows": 2}, {"name": "القطاع ب", "rows": 2},
+                                                     {"name": "القطاع ج", "rows": 2}])
+    names = [x["name"] for x in r["halls"]]
+    assert names == ["القاعة الكبرى — القطاع أ", "القاعة الكبرى — القطاع ب", "القاعة الكبرى — القطاع ج"]
+    assert [x["proctors_needed"] for x in r["halls"]] == [2, 2, 2]
+    assert [len(x["rows"]) for x in r["halls"]] == [2, 2, 2]
+    assert all(x["group_id"] == h["id"] and x["group_name"] == "القاعة الكبرى" for x in r["halls"])
+    assert len(call(d, "halls.get", id=h["id"])["proctors"]) == 2  # the first sector keeps its first two
+    live = [x["name"] for x in call(d, "halls.list") if x["live"]]
+    assert len(live) == 3 and "X" not in live  # every sector stays in the session that picked the hall
+    for bad in ([{"name": "a", "rows": 5}, {"name": "b", "rows": 2}], [{"name": "a", "rows": 2}]):
+        with pytest.raises(ServiceError):
+            call(d, "halls.split", id=other["id"], sectors=bad)
+    with pytest.raises(ServiceError) as e:
+        call(d, "halls.split", id=r["ids"][1], sectors=[{"name": "a", "rows": 1}, {"name": "b", "rows": 1}])
+    assert e.value.code == "already_split"
+    m = call(d, "halls.merge", id=r["ids"][2])
+    assert m["hall"]["name"] == "القاعة الكبرى" and len(m["hall"]["rows"]) == 6
+    assert m["hall"]["proctors_needed"] == 6 and m["removed"] == 2 and m["hall"]["group_id"] is None
+    assert len(call(d, "halls.list")) == 2

@@ -132,6 +132,12 @@ MIGRATIONS: list[list[str]] = [
             PRIMARY KEY (session_id, hall_id)
         )""",
     ],
+    # 6: invigilators worked out from the number of students, and big halls split into sectors
+    [
+        "ALTER TABLE halls ADD COLUMN proctors_auto INTEGER NOT NULL DEFAULT 1 CHECK (proctors_auto IN (0, 1))",
+        "ALTER TABLE halls ADD COLUMN group_id INTEGER",
+        "ALTER TABLE halls ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
+    ],
 ]
 
 

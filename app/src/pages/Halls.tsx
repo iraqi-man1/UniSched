@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, Copy, CopyPlus, DoorOpen, FolderInput, MapPin, MoreHorizontal, Pencil,
-  Plus, Save, Shuffle, Trash2, UserCheck, Users, X,
+  Merge, Plus, Save, Scissors, Shuffle, Trash2, UserCheck, Users, X,
 } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, FLOORS, useI18n, type Key } from "../lib/i18n";
@@ -20,6 +20,7 @@ import { useToast } from "../components/ui/toast";
 import { useContextMenu, type MenuEntry } from "../components/ui/contextmenu";
 import { EmptyState, Skeleton } from "../components/ui/misc";
 import { AutoDialog } from "./Distribution";
+import { neededFor, ProctorRuleDialog, ProctorsAutoNote, SplitDialog } from "../components/HallTools";
 
 /* ------------------------------------------------------------ label colours */
 
@@ -99,6 +100,11 @@ function HallsList() {
   const [locDialog, setLocDialog] = useState<Partial<Location> | null>(null);
   const [applyFrom, setApplyFrom] = useState<Hall | null>(null);
   const [auto, setAuto] = useState<number[] | null | undefined>(undefined); // undefined: closed; null: all locations
+  const rule = useAsync(() => api.halls.proctorRule());
+  useDataChanged(() => rule.reload());
+  const [ruleOpen, setRuleOpen] = useState(false);
+  const [splitOf, setSplitOf] = useState<Hall | null>(null);
+  const merge = useMerge();
 
   /** Put halls or a location in or out of the exam; offers undo when invigilators were freed. */
   const toggleHalls = async (hs: Hall[], on: boolean) => {
@@ -153,6 +159,8 @@ function HallsList() {
       { label: t("halls.editStructure"), icon: <Pencil />, run: () => navigate("halls", h.id) },
       { label: t("duplicate"), icon: <Copy />, run: async () => { await api.halls.duplicate(h.id); dataChanged(); } },
       { label: t("halls.applyTo"), icon: <CopyPlus />, run: () => setApplyFrom(h) },
+      h.group_id ? { label: t("sector.merge"), icon: <Merge />, run: () => merge(h) }
+        : { label: t("sector.split"), icon: <Scissors />, disabled: h.rows.length < 2, run: () => setSplitOf(h) },
       { label: h.active ? t("halls.deactivate") : t("halls.activate"), icon: <DoorOpen />, run: () => toggleHalls([h], !h.active) },
       "sep",
       ...(locs.data ?? []).filter((l) => l.id !== h.location_id).map<MenuEntry>((l) => ({
@@ -184,6 +192,7 @@ function HallsList() {
   return (
     <Page>
       <PageHeader title={t("page.halls")} subtitle={t("halls.subtitle")} actions={<>
+        <Button onClick={() => setRuleOpen(true)}><Users />{t("prule.button")}{rule.data?.enabled && <Badge tone="accent">{t("prule.on")}</Badge>}</Button>
         <Button onClick={() => setAuto(null)} disabled={!all.some((h) => h.live)}><Shuffle />{t("halls.autoAll")}</Button>
         <Button onClick={() => setLocDialog({})}><MapPin />{t("halls.addLocation")}</Button>
         <Button variant="primary" onClick={() => setAdding(true)}><Plus />{t("halls.addHalls")}</Button>
@@ -246,7 +255,7 @@ function HallsList() {
                   <div className="flex items-start gap-2 px-4 pt-4">
                     <div className={cn("min-w-0 flex-1", !h.live && "opacity-60")}>
                       <div className="truncate text-[15px] font-semibold">{h.name}</div>
-                      <div className="truncate text-[12px] text-muted">{h.location_name || t("halls.noLocation")} · {floorLabel(t, h.floor)}</div>
+                      <div className="truncate text-[12px] text-muted">{h.group_id ? <><span className="inline-flex items-center gap-1 align-middle"><Scissors className="size-3" />{t("sector.of", { name: h.group_name })}</span>{" · "}</> : null}{h.location_name || t("halls.noLocation")} · {floorLabel(t, h.floor)}</div>
                     </div>
                     <span className="mt-0.5" title={!h.location_active ? t("halls.locationOff") : undefined} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                       <Switch size="sm" checked={h.active} onChange={(v) => toggleHalls([h], v)}
@@ -287,6 +296,8 @@ function HallsList() {
       <AddHallsDialog open={adding} onClose={() => setAdding(false)} locations={locs.data ?? []} defaultLoc={typeof loc === "number" ? loc : null} />
       <LocationDialog value={locDialog} onClose={() => setLocDialog(null)} onCreated={(l) => setLoc(l.id)} />
       <ApplyStructureDialog from={applyFrom} halls={all} onClose={() => setApplyFrom(null)} />
+      <ProctorRuleDialog open={ruleOpen} halls={all} onClose={() => setRuleOpen(false)} />
+      <SplitDialog hall={splitOf} rule={rule.data ?? null} onClose={() => setSplitOf(null)} />
       <AutoDialog open={auto !== undefined} initialLocations={auto ?? null} onClose={() => setAuto(undefined)}
         onDone={(r) => toast.success(t("dist.autoDone", { n: r.filled }), { label: t("halls.openDistribution"), run: () => navigate("distribution") })} />
     </Page>
@@ -462,6 +473,9 @@ function HallEditor({ id }: { id: number }) {
   const hall = useAsync(() => api.halls.get(id), [id]);
   const locs = useAsync(() => api.locations.list());
   const sugg = useAsync(() => api.halls.suggestions());
+  const rule = useAsync(() => api.halls.proctorRule());
+  const [splitting, setSplitting] = useState(false);
+  const merge = useMerge();
   const [f, setF] = useState<Hall | null>(null);
   const [busy, setBusy] = useState(false);
   const [quickN, setQuickN] = useState(2);
@@ -503,7 +517,7 @@ function HallEditor({ id }: { id: number }) {
     if (!f) return;
     setBusy(true);
     try {
-      const h = await api.halls.update(f.id, { name: f.name, location_id: f.location_id, floor: f.floor, proctors_needed: f.proctors_needed, rows: f.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
+      const h = await api.halls.update(f.id, { name: f.name, location_id: f.location_id, floor: f.floor, proctors_needed: f.proctors_needed, proctors_auto: f.proctors_auto, rows: f.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
       hall.setData(h);
       dataChanged();
       toast.success(t("saved"));
@@ -516,6 +530,7 @@ function HallEditor({ id }: { id: number }) {
     return current && !base.some((o) => o.value === current) ? [{ value: current, label: current }, ...base] : base;
   };
 
+  const seatsNow = f.rows.reduce((s, r) => s + r.seats, 0);
   const legend = [...new Map(f.rows.filter((r) => r.kind !== "empty" && r.label).map((r) => [`${r.kind}:${r.label}`, r])).values()];
 
   return (
@@ -527,6 +542,8 @@ function HallEditor({ id }: { id: number }) {
       </div>
       <PageHeader title={f.name || "—"} subtitle={`${f.location_name || t("halls.noLocation")} · ${floorLabel(t, f.floor)}`} actions={<>
         {dirty && <Badge tone="warning" className="u-pop">{t("halls.unsaved")}</Badge>}
+        {f.group_id ? <Button onClick={() => merge(f, () => navigate("halls", f.group_id ?? undefined))}><Merge />{t("sector.merge")}</Button>
+          : <Button disabled={dirty || f.rows.length < 2} title={dirty ? t("halls.unsaved") : undefined} onClick={() => setSplitting(true)}><Scissors />{t("sector.split")}</Button>}
         <Button onClick={() => navigate("distribution", f.id)}><Users />{t("page.distribution")}</Button>
         <Button variant="danger" onClick={async () => {
           if (!(await confirm({ title: t("confirmDelete"), body: f.name, confirm: t("delete"), danger: true }))) return;
@@ -547,7 +564,12 @@ function HallEditor({ id }: { id: number }) {
                 options={[{ value: 0, label: t("halls.noLocation") }, ...(locs.data ?? []).map((l) => ({ value: l.id, label: l.name }))]} />
             </Field>
             <Field label={t("floor.label")}><FloorSelect value={f.floor} onChange={(v) => setF({ ...f, floor: v })} /></Field>
-            <Field label={t("halls.proctorsNeeded")}><NumberField value={f.proctors_needed} onChange={(v) => setF({ ...f, proctors_needed: v })} min={0} max={12} /></Field>
+            <Field label={t("halls.proctorsNeeded")}>
+              <NumberField value={rule.data?.enabled && f.proctors_auto ? (neededFor(rule.data, seatsNow) ?? f.proctors_needed) : f.proctors_needed}
+                onChange={(v) => setF({ ...f, proctors_needed: v, proctors_auto: false })} min={0} max={12} />
+              <ProctorsAutoNote rule={rule.data ?? null} seats={seatsNow} auto={f.proctors_auto}
+                onAuto={(v) => setF({ ...f, proctors_auto: v, proctors_needed: v ? (neededFor(rule.data, seatsNow) ?? f.proctors_needed) : f.proctors_needed })} />
+            </Field>
           </Card>
 
           <Card>
@@ -634,11 +656,12 @@ function HallEditor({ id }: { id: number }) {
           </Card>
         </div>
       </div>
+      <SplitDialog hall={splitting ? f : null} rule={rule.data ?? null} onClose={() => setSplitting(false)} />
     </Page>
   );
 }
 
-const pick = (h: Hall) => ({ name: h.name, location_id: h.location_id, floor: h.floor, proctors_needed: h.proctors_needed, rows: h.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
+const pick = (h: Hall) => ({ name: h.name, location_id: h.location_id, floor: h.floor, proctors_needed: h.proctors_needed, proctors_auto: h.proctors_auto, rows: h.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
 
 export function FloorSelect({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const { t } = useI18n();
@@ -667,4 +690,20 @@ function LabelInput({ value, onChange, suggestions, placeholder }: { value: stri
       )}
     </div>
   );
+}
+
+/** Merge a split hall's sectors back into one hall, after asking. */
+function useMerge() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const confirm = useConfirm();
+  return async (h: Hall, then?: () => void) => {
+    if (!(await confirm({ title: `${t("sector.merge")}: ${h.group_name}`, body: t("sector.mergeBody", { name: h.group_name }), confirm: t("sector.merge") }))) return;
+    try {
+      const r = await api.halls.merge(h.id);
+      dataChanged();
+      toast.success(t("sector.merged", { name: r.hall.name }) + (r.freed ? ` ${t("prule.freed", { n: r.freed })}` : ""));
+      then?.();
+    } catch (e) { toast.fail(e); }
+  };
 }

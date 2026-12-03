@@ -46,6 +46,8 @@ METHODS = {
     "dist.setHead": distribution.set_head, "dist.substitute": distribution.substitute,
     "dist.unsubstitute": distribution.unsubstitute, "dist.absences": distribution.absences,
 
+    "halls.split": halls.split, "halls.merge": halls.merge,
+    "halls.proctorRule": halls.proctor_rule, "halls.setProctorRule": halls.set_proctor_rule,
     "sessions.state": sessions.state, "sessions.list": sessions.list_, "sessions.create": sessions.create,
     "sessions.update": sessions.update, "sessions.delete": sessions.delete, "sessions.open": sessions.switch,
     "sessions.stats": sessions.stats, "sessions.exportStats": sessions.export_stats,

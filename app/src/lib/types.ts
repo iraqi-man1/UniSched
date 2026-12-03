@@ -38,6 +38,11 @@ export interface Hall {
   location_active: boolean;
   /** the open session uses it */
   in_session: boolean;
+  /** the invigilator count follows the number of students (when that rule is on) */
+  proctors_auto: boolean;
+  /** a sector of a split hall: the hall it came from, and that hall's name */
+  group_id: number | null;
+  group_name: string;
   /** takes part in the exam: the hall and its location are on, and the open session uses it */
   live: boolean;
 }
@@ -142,3 +147,6 @@ export interface StatPerson {
   sessions: { session_id: number; day: string; period: Period; start_time: string; end_time: string; hall: string; head: boolean }[];
 }
 export interface Stats { exam: Exam | null; sessions: number; people: StatPerson[]; total: number; min: number; max: number; average: number }
+
+export interface ProctorTier { from: number; n: number }
+export interface ProctorRule { enabled: boolean; tiers: ProctorTier[] }
