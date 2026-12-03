@@ -37,7 +37,7 @@ DEFAULTS: dict = {
     ],
     "orientation": "portrait",
     "group_by_location": True,
-    "show_structure": True,
+    "show_structure": False,
     "show_seats": True,
     "show_roles": False,
     "sign_column": True,
@@ -45,6 +45,7 @@ DEFAULTS: dict = {
     "font_size": 10,
     "accent": "#1f5a3d",
     "staff_filter": "all",
+    "layout_v": 2,  # 2: the structure column is off unless asked for
 }
 
 L = {
@@ -107,7 +108,11 @@ def get_settings(ctx) -> dict:
     s = copy.deepcopy(DEFAULTS)
     if raw:
         try:
-            s.update({k: v for k, v in json.loads(raw).items() if k in DEFAULTS})
+            saved = json.loads(raw)
+            if saved.get("layout_v", 1) < 2:
+                saved.pop("show_structure", None)
+                saved["layout_v"] = 2
+            s.update({k: v for k, v in saved.items() if k in DEFAULTS})
         except ValueError:
             pass
     s["logos"] = {}
@@ -203,7 +208,7 @@ def structure_text(rows: list[dict], lab: dict) -> str:
 
 def build(ctx, kind: str, s: dict) -> dict:
     lab = L[s["lang"]]
-    hall_list = halls_svc.list_(ctx)
+    hall_list = halls_svc.list_(ctx, live_only=True)  # only the halls in this exam
     locs = loc_svc.list_(ctx)
     groups = []
     if s["group_by_location"]:
@@ -237,17 +242,44 @@ def _columns(model: dict) -> list[tuple[str, str, float]]:
     if model["kind"] == "staff":
         return [("no", lab["no"], 0.6), ("name", lab["name"], 4), ("role", lab["role"], 1.8),
                 ("specialty", lab["specialty"], 2.2), ("status", lab["status"], 1.3), ("hall", lab["hall"], 2)]
-    cols = [("no", lab["no"], 0.6), ("hall", lab["hall"], 1.8)]
+    cols = [("no", lab["no"], 0.55), ("hall", lab["hall"], 2.0)]
     if not s["group_by_location"]:
-        cols.append(("location", lab["location"], 1.6))
+        cols.append(("location", lab["location"], 1.7))
     if s["show_structure"]:
-        cols.append(("structure", lab["structure"], 3.6))
+        cols.append(("structure", lab["structure"], 3.4))
     if s["show_seats"]:
-        cols.append(("seats", lab["seats"], 1.15))
-    cols.append(("proctors", lab["proctors"], 3.2))
+        cols.append(("seats", lab["seats"], 1.0))
+    cols.append(("proctors", lab["proctors"], 3.6))
     if s["sign_column"]:
-        cols.append(("sign", lab["sign"], 1.6))
+        cols.append(("sign", lab["sign"], 2.2))
     return cols
+
+
+# columns that hold one value per invigilator; the others span the hall's lines
+PER_LINE = ("proctors", "sign")
+
+
+def _expand(rows: list[dict], cols) -> tuple[list[dict], list[tuple[int, int, int]], list[int]]:
+    """One output line per invigilator. Returns the lines, the vertical spans
+    (column, first line, last line) for the hall-wide columns, and the index of
+    the hall each line belongs to (for shading)."""
+    keys = [c[0] for c in cols]
+    lines, spans, owner = [], [], []
+    for hi, r in enumerate(rows):
+        n = max(1, len(r["proctors"])) if "proctors" in r else 1
+        first = len(lines)
+        for j in range(n):
+            line = {}
+            for k in keys:
+                if k in PER_LINE and "proctors" in r:
+                    line[k] = r["proctors"][j] if k == "proctors" else ""
+                else:
+                    line[k] = r.get(k, "") if j == 0 else ""
+            lines.append(line)
+            owner.append(hi)
+        if n > 1:
+            spans += [(ci, first, first + n - 1) for ci, k in enumerate(keys) if k not in PER_LINE]
+    return lines, spans, owner
 
 
 def _table_rows(model: dict, group: dict | None) -> list[dict]:
@@ -264,8 +296,8 @@ def _table_rows(model: dict, group: dict | None) -> list[dict]:
         out.append({"no": str(i), "hall": [h["name"], floor_text(h.get("floor", 0), s["lang"])],
                     "location": h.get("location_name") or lab["none"],
                     "structure": structure_text(h["rows"], lab), "seats": str(h["seats"]),
-                    "proctors": [_proctor_line(p, s, lab) for p in h["proctors"]] or [lab["none"]],
-                    "sign": [""] * max(1, len(h["proctors"]))})
+                    "proctors": ([_proctor_line(p, s, lab) for p in h["proctors"]]
+                                 + [""] * max(0, h["proctors_needed"] - len(h["proctors"]))) or [lab["none"]]})
     return out
 
 
@@ -405,31 +437,53 @@ def render_pdf(ctx, model: dict) -> bytes:
                 story.append(_P(line, st("st", size=fs + 1.5, align=TA_CENTER), width))
         story.append(Spacer(1, 4 * mm))
 
+    cell_b = st("cb", lead=1.3)
+    cell_cc = st("cc", align=TA_CENTER, lead=1.3)
+    cell_h = st("ch", bold=True, lead=1.3)
+    cell_m = st("cm", size=fs - 1, lead=1.3, color=colors.HexColor("#5d6573"))
+    PAD = 6  # the same inner space on every side of every cell
+
     def table_for(rows, cols):
         total = sum(c[2] for c in cols)
         widths = [width * c[2] / total for c in cols]
-        data = [[_P(c[1], head, w - 6) for c, w in zip(cols, widths)]]
-        for r in rows:
+        lines, spans, owner = _expand(rows, cols)
+        data = [[_P(c[1], head, w - 2 * PAD) for c, w in zip(cols, widths)]]
+        for r in lines:
             line = []
             for (k, _, _), w in zip(cols, widths):
                 v = r.get(k, "")
-                style = cell_c if k in ("no", "seats", "status") else body
-                if k == "sign":
+                if k == "sign" or v == "":
                     line.append("")
-                else:
-                    line.append(_P(v, style, w - 8))
+                    continue
+                if k == "hall" and isinstance(v, list):  # name in bold, floor below in grey
+                    line.append([_P(v[0], cell_h, w - 2 * PAD)] + ([_P(v[1:], cell_m, w - 2 * PAD)] if v[1:] else []))
+                    continue
+                style = cell_cc if k in ("no", "seats", "status") else cell_b
+                line.append(_P(v, style, w - 2 * PAD))
             data.append(line)
+        n = len(cols)
+        col = (lambda c: n - 1 - c) if rtl else (lambda c: c)
         if rtl:
             data = [list(reversed(x)) for x in data]
             widths = list(reversed(widths))
-        t = Table(data, colWidths=widths, repeatRows=1)
-        t.setStyle(TableStyle([
+        style = [
             ("BACKGROUND", (0, 0), (-1, 0), accent),
             ("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#9aa1ad")),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f4f5f7")]),
-            ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ]))
+            ("TOPPADDING", (0, 0), (-1, -1), PAD), ("BOTTOMPADDING", (0, 0), (-1, -1), PAD + 1),
+            ("LEFTPADDING", (0, 0), (-1, -1), PAD), ("RIGHTPADDING", (0, 0), (-1, -1), PAD),
+        ]
+        for i, o in enumerate(owner, 1):  # shade whole halls, not single lines
+            if o % 2:
+                style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#f4f5f7")))
+        for c, a, b in spans:
+            style.append(("SPAN", (col(c), a + 1), (col(c), b + 1)))
+        if "sign" in [c[0] for c in cols]:  # signature cells tall enough to sign in
+            for i in range(1, len(data)):
+                style.append(("TOPPADDING", (col([c[0] for c in cols].index("sign")), i),
+                              (col([c[0] for c in cols].index("sign")), i), PAD + 3))
+        t = Table(data, colWidths=widths, repeatRows=1)
+        t.setStyle(TableStyle(style))
         return t
 
     def signatures():
@@ -651,6 +705,16 @@ def render_docx(ctx, model: dict) -> bytes:
             for edge in ("top", "left", "bottom", "right", "insideH", "insideV"):
                 b.append(_el(f"w:{edge}", val="single", sz="4", space="0", color="9AA1AD"))
             tpr.append(b)
+        # fixed layout with explicit grid widths, so Word and LibreOffice keep the columns as designed
+        tpr.append(_el("w:tblLayout", type="fixed"))
+        tw = tpr.find(qn("w:tblW"))
+        if tw is None:
+            tw = OxmlElement("w:tblW")
+            tpr.append(tw)
+        tw.set(qn("w:w"), str(int(sum(widths) / 635)))
+        tw.set(qn("w:type"), "dxa")
+        for gc, w in zip(t._tbl.tblGrid.findall(qn("w:gridCol")), widths):
+            gc.set(qn("w:w"), str(int(w / 635)))  # EMU → twips
         for row in t.rows:
             for c, w in zip(row.cells, widths):
                 c.width = w
@@ -696,19 +760,51 @@ def render_docx(ctx, model: dict) -> bytes:
     def data_table(rows, cols):
         total = sum(c[2] for c in cols)
         widths = [int(usable * c[2] / total) for c in cols]
-        t = table(len(rows) + 1, len(cols), widths)
+        lines, spans, owner = _expand(rows, cols)
+        t = table(len(lines) + 1, len(cols), widths)
+        mar = OxmlElement("w:tblCellMar")  # the same inner space in every cell
+        for edge in ("top", "bottom", "start", "end", "left", "right"):
+            mar.append(_el(f"w:{edge}", w="110" if edge in ("top", "bottom") else "120", type="dxa"))
+        t._tbl.tblPr.append(mar)
         hdr = t.rows[0]
         trpr = hdr._tr.get_or_add_trPr()
         trpr.append(_el("w:tblHeader"))
         for c, (_, label, _) in zip(hdr.cells, cols):
             shade(c, accent_hex)
             cell_text(c, label, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, color=RGBColor(255, 255, 255))
-        for i, r in enumerate(rows, 1):
+        for i, r in enumerate(lines, 1):
+            trpr_i = t.rows[i]._tr.get_or_add_trPr()
+            trpr_i.append(_el("w:cantSplit"))
+            trpr_i.append(_el("w:trHeight", val="460", hRule="atLeast"))  # room to sign
             for c, (k, _, _) in zip(t.rows[i].cells, cols):
-                if i % 2 == 0:
+                if owner[i - 1] % 2:
                     shade(c, "F4F5F7")
+                c._tc.get_or_add_tcPr().append(_el("w:vAlign", val="center"))
+        for row in t.rows[1:]:  # merging needs a paragraph in every cell
+            for c in row.cells:
+                if not c._tc.findall(qn("w:p")):
+                    c._tc.append(OxmlElement("w:p"))
+        for ci, a, b in spans:  # hall-wide cells span the hall's lines
+            t.cell(a + 1, ci).merge(t.cell(b + 1, ci))
+        for i, r in enumerate(lines, 1):
+            for ci, (k, _, _) in enumerate(cols):
+                if any(ci == sc and a + 1 < i <= b + 1 for sc, a, b in spans):
+                    continue
+                c = t.cell(i, ci)
+                for old in c._tc.findall(qn("w:p")):
+                    c._tc.remove(old)
                 center = k in ("no", "seats", "status")
-                cell_text(c, r.get(k, "") if k != "sign" else "", align=WD_ALIGN_PARAGRAPH.CENTER if center else None)
+                v = r.get(k, "") if k != "sign" else ""
+                if k == "hall" and isinstance(v, list) and v:
+                    cell_text(c, v[0], bold=True)
+                    for extra in v[1:]:
+                        cell_text(c, extra, size=fs - 1, color=RGBColor(0x5D, 0x65, 0x73))
+                    continue
+                cell_text(c, v, align=WD_ALIGN_PARAGRAPH.CENTER if center else None)
+        for row in t.rows:  # a merged cell may be left without a paragraph
+            for c in row.cells:
+                if not c._tc.findall(qn("w:p")):
+                    c._tc.append(OxmlElement("w:p"))
         return t
 
     def signatures():
@@ -809,6 +905,7 @@ _SEQ = {
     "tblPr": "tblStyle tblpPr tblOverlap bidiVisual tblStyleRowBandSize tblStyleColBandSize tblW jc tblCellSpacing "
              "tblInd tblBorders shd tblLayout tblCellMar tblLook tblCaption tblDescription",
     "tcPr": "cnfStyle tcW gridSpan hMerge vMerge tcBorders shd noWrap tcMar textDirection tcFitText vAlign hideMark",
+    "trPr": "cnfStyle divId gridBefore gridAfter wBefore wAfter cantSplit trHeight tblHeader tblCellSpacing jc hidden",
 }
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
@@ -904,7 +1001,7 @@ def export_excel(ctx, path: str | None = None) -> dict:
     head = [lab["no"], lab["location"], lab["hall"], "الطابق" if s["lang"] == "ar" else "Floor",
             lab["structure"], lab["seats"], lab["proctors"]]
     ws.append(head)
-    for i, h in enumerate(halls_svc.list_(ctx), 1):
+    for i, h in enumerate(halls_svc.list_(ctx, live_only=True), 1):
         ws.append([i, h.get("location_name") or "", h["name"], floor_text(h["floor"], s["lang"]),
                    structure_text(h["rows"], lab), h["seats"],
                    "، ".join(p["name"] for p in h["proctors"])])

@@ -13,9 +13,10 @@ def dashboard(ctx) -> dict:
     roles = {r["role"]: r["n"] for r in db.all("SELECT role, COUNT(*) n FROM staff GROUP BY role")}
     s = distribution.summary(ctx)
     halls = db.all(
-        """SELECT h.id, h.name, h.proctors_needed, l.name AS location_name,
+        f"""SELECT h.id, h.name, h.proctors_needed, l.name AS location_name,
                   (SELECT COUNT(*) FROM assignments a WHERE a.hall_id = h.id) AS filled
            FROM halls h LEFT JOIN locations l ON l.id = h.location_id
+           WHERE {distribution.LIVE}
            ORDER BY COALESCE(l.position, 1e9), h.position, h.id""")
     return {
         "staff": db.scalar("SELECT COUNT(*) FROM staff") or 0,
@@ -23,11 +24,12 @@ def dashboard(ctx) -> dict:
         "roles": {k: roles.get(k, 0) for k in ("head", "rapporteur", "employee", "teacher")},
         "halls": len(halls),
         "locations": db.scalar("SELECT COUNT(*) FROM locations") or 0,
-        "seats": db.scalar("SELECT COALESCE(SUM(seats),0) FROM hall_rows") or 0,
+        "seats": db.scalar(f"SELECT COALESCE(SUM(r.seats),0) FROM hall_rows r JOIN halls h ON h.id = r.hall_id WHERE {distribution.LIVE}") or 0,
         "distribution": s,
         "hall_fill": halls[:60],
         "recent": db.all("SELECT at, action, detail FROM activity ORDER BY id DESC LIMIT 8"),
-        "empty": not halls and not (db.scalar("SELECT 1 FROM staff LIMIT 1")),
+        "inactive_halls": s["inactive_halls"],
+        "empty": not db.scalar("SELECT 1 FROM halls LIMIT 1") and not db.scalar("SELECT 1 FROM staff LIMIT 1"),
     }
 
 

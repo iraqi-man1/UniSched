@@ -79,7 +79,7 @@ export default function UpdatesPage() {
                   <span dir="ltr">{fmtBytes(dl.done ?? 0)}{dl.total ? ` / ${fmtBytes(dl.total)}` : ""}</span>
                 </div>
                 <div className="relative h-2 overflow-hidden rounded-full bg-surface-2">
-                  <div className="h-full rounded-full bg-accent transition-[width] duration-300" style={{ width: `${dl.state === "verifying" ? 100 : pct}%` }} />
+                  <div className="h-full rounded-full bg-brand transition-[width] duration-300" style={{ width: `${dl.state === "verifying" ? 100 : pct}%` }} />
                   <div className="u-shimmer-gold absolute inset-0 opacity-70" />
                 </div>
               </div>

@@ -33,22 +33,30 @@ export interface Hall {
   rows: HallRow[];
   proctors: Proctor[];
   seats: number;
+  /** switched on for this exam */
+  active: boolean;
+  location_active: boolean;
+  /** takes part in the exam: the hall and its location are both on */
+  live: boolean;
 }
 
 export interface Location {
   id: number; name: string; notes: string; position: number;
-  halls: number; needed: number; filled: number; seats: number;
+  halls: number; active_halls: number; needed: number; filled: number; seats: number;
+  active: boolean;
 }
 
 export interface DistSummary {
   needed: number; filled: number; open: number; available: number; free: number;
-  incomplete_halls: number; shortfall: number;
+  incomplete_halls: number; inactive_halls: number; shortfall: number;
 }
+
+export interface DistRules { strict_specialty: boolean }
 
 export interface Candidate {
   id: number; name: string; role: Role; specialty: string;
   hall_id: number | null; hall_name: string | null; slot: number | null; own_specialty: boolean;
-  ground_only: boolean; floor_blocked: boolean;
+  ground_only: boolean; floor_blocked: boolean; specialty_blocked: boolean;
 }
 
 export interface Assignment { hall_id: number; staff_id: number; slot: number }
@@ -58,6 +66,7 @@ export interface Dashboard {
   distribution: DistSummary;
   hall_fill: { id: number; name: string; proctors_needed: number; location_name: string | null; filled: number }[];
   recent: { at: string; action: string; detail: string }[];
+  inactive_halls: number;
   empty: boolean;
 }
 

@@ -228,7 +228,7 @@ function StaffDialog({ value, onClose }: { value: Partial<Staff> | null; onClose
           <Field label={t("staff.specialty")} hint={t("staff.specialtyHint")}>
             {(id) => <Input id={id} value={f.specialty ?? ""} onChange={(e) => set("specialty", e.target.value)} />}
           </Field>
-          <Field label={<>{t("staff.phone")} <span className="text-muted">({t("optional")})</span></>}>
+          <Field label={<>{t("staff.phone")} <span className="font-normal text-muted">({t("optional")})</span></>} hint={t("staff.phoneHint")}>
             {(id) => <Input id={id} dir="ltr" value={f.phone ?? ""} onChange={(e) => set("phone", e.target.value)} />}
           </Field>
         </div>

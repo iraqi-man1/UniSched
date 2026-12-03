@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useRoute, type PageId } from "./lib/router";
-import { usePrefs } from "./lib/prefs";
+import { usePrefs, withTransition } from "./lib/prefs";
 import { useI18n } from "./lib/i18n";
 import { api, onEngineState } from "./lib/engine";
 import { isTauri } from "./lib/utils";
@@ -34,7 +34,9 @@ export default function App() {
   const { t } = useI18n();
   const [palette, setPalette] = useState(false);
   const [keys, setKeys] = useState(false);
-  const [focus, setFocus] = useState(false);
+  const [focus, setFocusState] = useState(false);
+  // focus mode goes through the same View Transition as moving the bar
+  const setFocus = useCallback((v: boolean | ((f: boolean) => boolean)) => withTransition(() => setFocusState(v)), []);
   const [down, setDown] = useState<{ detail?: string } | null>(null);
   const [badges, setBadges] = useState<Record<string, number>>({});
   const [zoomPill, setZoomPill] = useState<number | null>(null);
@@ -48,7 +50,9 @@ export default function App() {
   useEffect(() => { refreshBadges(); const i = setInterval(refreshBadges, 8000); return () => clearInterval(i); }, [refreshBadges]);
   useDataChanged(refreshBadges);
 
-  useEffect(() => { main.current?.scrollTo({ top: 0 }); }, [route.page]);
+  // a new page always opens at its top, before paint, so there is no visible jump
+  const routeKey = `${route.page}/${route.id ?? ""}`;
+  useLayoutEffect(() => { main.current?.scrollTo({ top: 0 }); }, [routeKey]);
 
   // no browser defaults: our own context menu only
   useEffect(() => {
@@ -108,7 +112,8 @@ export default function App() {
   const Current = pages[route.page];
   const content = down ? <EngineError detail={down.detail} onBack={() => setDown(null)} /> : (
     <Suspense fallback={<div className="mx-auto max-w-[1680px] px-8 py-8"><Skeleton className="mb-3 h-7 w-56" /><Skeleton className="mb-8 h-4 w-80" /><Skeleton className="h-64 w-full" /></div>}>
-      <div key={route.page} className="u-page min-h-full">
+      {/* key = page + record: changing it remounts the wrapper and replays the page fade */}
+      <div key={routeKey} className="u-page min-h-full">
         <Current id={route.id} />
       </div>
     </Suspense>
@@ -128,12 +133,13 @@ export default function App() {
       {showTop && <TopBar {...barProps} />}
       {auto && !focus && (
         <AutoHide side={nav.position}>
-          {nav.position === "top" ? <TopBar {...barProps} /> : <SideBar {...barProps} side={nav.position} />}
+          {nav.position === "top" ? <TopBar {...barProps} vt={false} /> : <SideBar {...barProps} side={nav.position} vt={false} />}
         </AutoHide>
       )}
       <div className="flex min-h-0 flex-1">
         {showSide && <SideBar {...barProps} side={nav.position as "start" | "end"} />}
-        <main ref={main} className="page-area relative min-w-0 flex-1 overflow-auto" style={{ order: 1 }}>
+        <main ref={main} className="page-area relative min-w-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable]"
+          style={{ order: 1, viewTransitionName: "main" } as React.CSSProperties}>
           {content}
         </main>
       </div>

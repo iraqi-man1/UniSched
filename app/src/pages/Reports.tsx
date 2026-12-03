@@ -114,7 +114,7 @@ export default function ReportsPage() {
               <button key={id} onClick={() => setKind(id)}
                 className={cn("u-press flex items-center gap-3 rounded-lg border bg-surface p-3 text-start transition-colors",
                   kind === id ? "border-accent ring-1 ring-accent" : "border-border hover:border-border-strong")}>
-                <span className={cn("grid size-9 place-items-center rounded-md", kind === id ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted")}><Icon className="size-[18px]" /></span>
+                <span className={cn("grid size-9 place-items-center rounded-md", kind === id ? "bg-brand text-brand-fg" : "bg-surface-2 text-muted")}><Icon className="size-[18px]" /></span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13.5px] font-semibold">{t(`rep.kind.${id}` as Key)}</span>
                   <span className="block truncate text-[12px] text-muted">{t(`rep.kindHint.${id}` as Key)}</span>
@@ -131,7 +131,7 @@ export default function ReportsPage() {
               ]} />
             </div>
             {!s ? <div className="grid gap-3 p-5"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-24" /></div> : (
-              <div key={tab} className="u-page grid gap-5 p-5">
+              <div key={tab} className="u-swap grid gap-5 p-5">
                 {tab === "branding" && <>
                   <div className="grid grid-cols-2 gap-3">
                     {(["logo", "logo2"] as const).map((slot) => (

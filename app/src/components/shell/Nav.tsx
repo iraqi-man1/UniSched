@@ -11,6 +11,30 @@ import { Kbd } from "../ui/controls";
 interface Props {
   page: PageId; badges: Record<string, number>; version: string; updateAvailable: boolean;
   onSearch: () => void; onFocus: () => void;
+  /** name the bar for View Transitions (off inside the auto-hide wrapper) */
+  vt?: boolean;
+}
+
+/** Offset of el inside box in CSS pixels, unaffected by zoom or display scaling
+ *  (getBoundingClientRect would include them and leave the pill between two items). */
+export function offsetWithin(el: HTMLElement, box: HTMLElement) {
+  let x = 0, y = 0;
+  for (let n: HTMLElement | null = el; n && n !== box; n = n.offsetParent as HTMLElement | null) {
+    x += n.offsetLeft; y += n.offsetTop;
+    if (!box.contains(n.offsetParent)) break;
+  }
+  return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+}
+
+/** The pill glides only after the real font is in (item widths change when it arrives). */
+function useGlideAfterFonts() {
+  const [glide, setGlide] = useState(false);
+  useEffect(() => {
+    let tm = 0;
+    void (document.fonts?.ready ?? Promise.resolve()).then(() => { tm = window.setTimeout(() => setGlide(true), 120); });
+    return () => clearTimeout(tm);
+  }, []);
+  return glide;
 }
 
 function useGroups() {
@@ -35,14 +59,14 @@ function ThemeToggle({ className }: { className?: string }) {
 function Badge({ n }: { n?: number }) {
   if (!n) return null;
   return (
-    <span key={n} className="u-pop tabular grid h-[18px] min-w-[18px] place-items-center rounded-full bg-warning px-1 text-[10.5px] font-bold leading-none text-black">
+    <span key={n} className="u-badge-pulse tabular grid h-[18px] min-w-[18px] place-items-center rounded-full bg-warning px-1 text-[10.5px] font-bold leading-none text-black">
       {n > 99 ? "99+" : n}
     </span>
   );
 }
 
 /** The default top bar. Never scrolls: it compacts step by step when labels don't fit. */
-export function TopBar({ page, badges, version, updateAvailable, onSearch, onFocus }: Props) {
+export function TopBar({ page, badges, version, updateAvailable, onSearch, onFocus, vt = true }: Props) {
   const { t } = useI18n();
   const { nav } = usePrefs();
   const groups = useGroups();
@@ -50,7 +74,7 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
   const items = useRef<HTMLDivElement>(null);
   const [level, setLevel] = useState(0); // 0 full … 4 icons only
   const [pill, setPill] = useState<{ left: number; width: number } | null>(null);
-  const [animate, setAnimate] = useState(false);
+  const animate = useGlideAfterFonts();
   const [wide, setWide] = useState(() => innerWidth >= 1536);
   const [fontsReady, setFontsReady] = useState(false);
 
@@ -76,12 +100,15 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
   }, [measure, groups.length, nav.order.join(), nav.hidden.join(), t]);
 
   useLayoutEffect(() => {
-    const el = items.current?.querySelector<HTMLElement>(`[data-page="${page}"]`);
-    setPill(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
-  }, [page, level, groups.length, t, fontsReady]);
+    const box = items.current;
+    const el = box?.querySelector<HTMLElement>(`[data-page="${page}"]`);
+    if (!box || !el) return setPill(null);
+    const o = offsetWithin(el, box);
+    setPill({ left: o.x, width: o.w });
+  }, [page, level, groups.length, t, fontsReady, nav.size]);
 
   useEffect(() => {
-    document.fonts?.ready.then(() => { measure(); setFontsReady(true); setTimeout(() => setAnimate(true), 80); });
+    document.fonts?.ready.then(() => { measure(); setFontsReady(true); });
   }, [measure]);
 
   const labelHidden = (p: PageId) =>
@@ -89,7 +116,7 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
 
   return (
     <header {...dragProps} className="select-none-chrome relative z-30 flex h-14 shrink-0 items-center gap-1 bg-sidebar pe-0 ps-4 text-sidebar-fg"
-      style={{ borderBottom: "1px solid var(--sidebar-line)" }}>
+      style={{ borderBottom: "1px solid var(--sidebar-line)", viewTransitionName: vt ? "nav-top" : undefined } as React.CSSProperties}>
       <div {...dragProps} className="flex shrink-0 items-center gap-2.5 pe-4">
         <img src="/icon.svg" alt="" className="pointer-events-none size-7" />
         <span className="pointer-events-none font-kufi text-[18px] font-bold text-sidebar-strong">UniSched</span>
@@ -120,7 +147,7 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
                     )}
                   >
                     <Icon className={cn("size-4 transition-colors", active ? "text-accent-on-dark" : "text-sidebar-muted group-hover:text-sidebar-fg")} />
-                    {nav.size !== "icons" && <span className="nav-label">{label}</span>}
+                    {nav.size !== "icons" && <span className="nav-label u-nav-label">{label}</span>}
                     <Badge n={badges[p]} />
                   </button>
                 );
@@ -158,7 +185,7 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
 }
 
 /** Side bar (start or end edge), full or icons only, resizable. */
-export function SideBar({ page, badges, version, updateAvailable, onSearch, onFocus, side }: Props & { side: "start" | "end" }) {
+export function SideBar({ page, badges, version, updateAvailable, onSearch, onFocus, side, vt = true }: Props & { side: "start" | "end" }) {
   const { t } = useI18n();
   const { nav, setNav } = usePrefs();
   const groups = useGroups();
@@ -166,11 +193,16 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
   const width = icons ? 68 : nav.width;
   const list = useRef<HTMLDivElement>(null);
   const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const glide = useGlideAfterFonts();
   const { dir } = useI18n();
 
   useLayoutEffect(() => {
-    const el = list.current?.querySelector<HTMLElement>(`[data-page="${page}"]`);
-    setPill(el ? { top: el.offsetTop, height: el.offsetHeight } : null);
+    const box = list.current;
+    const el = box?.querySelector<HTMLElement>(`[data-page="${page}"]`);
+    if (!box || !el) return setPill(null);
+    const o = offsetWithin(el, box);
+    setPill({ top: o.y, height: o.h });
   }, [page, icons, groups.length, t]);
 
   const startResize = (e: React.PointerEvent) => {
@@ -178,12 +210,13 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
     const x0 = e.clientX, w0 = width;
     // the edge we drag is the inner one: moving away from the side widens the bar
     const sign = (side === "start") === (dir === "rtl") ? -1 : 1;
+    setDragging(true); // the width follows the pointer exactly: no transition while dragging
     const move = (ev: PointerEvent) => {
       const w = w0 + (ev.clientX - x0) * sign;
-      if (w < 150) setNav({ size: "icons" });
-      else setNav({ size: "full", width: Math.max(200, Math.min(340, w)) });
+      if (w < 150) setNav({ size: "icons" }, false);
+      else setNav({ size: "full", width: Math.max(200, Math.min(340, w)) }, false);
     };
-    const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
+    const up = () => { setDragging(false); removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
   };
@@ -191,7 +224,9 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
   return (
     <aside
       className="select-none-chrome relative flex shrink-0 flex-col bg-sidebar text-sidebar-fg"
-      style={{ width, transition: "width 300ms var(--ease-out)", order: side === "start" ? 0 : 2, [side === "start" ? "borderInlineEnd" : "borderInlineStart"]: "1px solid var(--sidebar-line)" }}
+      style={{ width, transition: dragging ? "none" : "width 300ms var(--ease-out)", order: side === "start" ? 0 : 2,
+        [side === "start" ? "borderInlineEnd" : "borderInlineStart"]: "1px solid var(--sidebar-line)",
+        viewTransitionName: vt ? `nav-${side}` : undefined } as React.CSSProperties}
     >
       <div className={cn("px-4 pt-5 pb-4", icons && "px-0 text-center")}>
         {icons ? <img src="/icon.svg" alt="UniSched" className="mx-auto size-8" /> : (
@@ -213,13 +248,13 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
       </div>
       <nav ref={list} className="on-bar relative flex-1 overflow-y-auto overflow-x-hidden px-3 pb-3">
         {pill && (
-          <span className="nav-pill absolute inset-x-3 rounded-md bg-sidebar-2" style={{ top: pill.top, height: pill.height }}>
+          <span className={cn("nav-pill absolute inset-x-3 rounded-md bg-sidebar-2", !glide && "no-anim")} style={{ top: pill.top, height: pill.height }}>
             <span className="absolute inset-y-2 start-0 w-[3px] rounded-full bg-accent-on-dark" />
           </span>
         )}
         {groups.map((g) => (
           <div key={g.id} className="mb-3">
-            {!icons && <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-semibold text-sidebar-muted">{t(`group.${g.id}` as Key)}</div>}
+            {!icons && <div className="u-nav-label px-2.5 pt-1 pb-1.5 text-[11px] font-semibold text-sidebar-muted">{t(`group.${g.id}` as Key)}</div>}
             {g.pages.map((p) => {
               const Icon = PAGE_ICONS[p];
               const active = p === page;
@@ -230,7 +265,7 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
                     icons && "justify-center px-0",
                     active ? "font-semibold text-sidebar-strong" : "text-sidebar-fg hover:bg-sidebar-hover hover:text-sidebar-strong")}>
                   <Icon className={cn("size-4 shrink-0", active ? "text-accent-on-dark" : "text-sidebar-muted group-hover:text-sidebar-fg")} />
-                  {!icons && <span className="flex-1 truncate text-start">{label}</span>}
+                  {!icons && <span className="u-nav-label flex-1 truncate text-start">{label}</span>}
                   {!icons ? <Badge n={badges[p]} /> : badges[p] ? <span className="absolute top-1 end-2 size-2 rounded-full bg-warning" /> : null}
                 </button>
               );
@@ -254,18 +289,28 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
   );
 }
 
-/** Auto-hide wrapper: a 3 px accent line marks the edge; the bar slides in on hover. */
+/** Auto-hide: the bar waits just outside its edge. A 3 px accent line marks the middle third of the edge;
+ *  touching the 8 px strip slides the bar in (420 ms); leaving it waits 380 ms before it slides away. */
 export function AutoHide({ side, children }: { side: "top" | "start" | "end"; children: ReactNode }) {
-  const [shown, setShown] = useState(false);
+  const [open, setOpen] = useState(false);
+  const timer = useRef<number>(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const show = () => { clearTimeout(timer.current); setOpen(true); };
+  const hide = () => { clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(false), 380); };
+  const vertical = side !== "top";
   const pos = side === "top" ? "inset-x-0 top-0" : side === "start" ? "inset-y-0 start-0" : "inset-y-0 end-0";
-  const hiddenTransform = side === "top" ? "translateY(-100%)" : "translateX(var(--hide-x))";
+  const hidden = side === "top" ? "u-hide-top" : side === "start" ? "u-hide-start" : "u-hide-end";
   return (
-    <div className={cn("fixed z-40", pos)} onMouseLeave={() => setShown(false)}>
-      <div onMouseEnter={() => setShown(true)} className={cn("absolute bg-accent", side === "top" ? "inset-x-0 top-0 h-[3px]" : "inset-y-0 w-[3px]", side === "start" ? "start-0" : side === "end" ? "end-0" : "")} />
-      <div className={cn("flex shadow-2xl", side === "top" ? "flex-col" : "h-full")}
-        style={{ transform: shown ? "none" : hiddenTransform, transition: "transform 280ms var(--ease-out)", ["--hide-x" as string]: side === "start" ? "calc(var(--dirx) * -100%)" : "calc(var(--dirx) * 100%)" }}>
+    <>
+      <div aria-hidden onPointerEnter={show} className={cn("fixed z-40", pos, vertical ? "w-2" : "h-2")}>
+        <span className={cn("absolute rounded-full bg-accent/60 transition-opacity duration-300", open ? "opacity-0" : "opacity-100",
+          vertical ? "inset-y-1/3 w-[3px]" : "inset-x-1/3 h-[3px]", side === "start" ? "start-0" : side === "end" ? "end-0" : "top-0")} />
+      </div>
+      <div onPointerEnter={show} onPointerLeave={hide}
+        className={cn("fixed z-50 flex transition-transform duration-[420ms] ease-[var(--ease-out)]", pos, vertical ? "h-full" : "flex-col",
+          open ? "shadow-2xl" : hidden)}>
         {children}
       </div>
-    </div>
+    </>
   );
 }

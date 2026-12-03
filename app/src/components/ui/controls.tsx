@@ -2,22 +2,26 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Minus, Plus } from "lucide-react";
 import { cn } from "../../lib/utils";
 
-export function Switch({ checked, onChange, label, hint, disabled, className }: {
+export function Switch({ checked, onChange, label, hint, disabled, className, size = "md", ariaLabel }: {
   checked: boolean; onChange: (v: boolean) => void; label?: ReactNode; hint?: ReactNode; disabled?: boolean; className?: string;
+  size?: "sm" | "md"; ariaLabel?: string;
 }) {
+  const sm = size === "sm";
   return (
     <label className={cn("flex cursor-default select-none items-start gap-3", disabled && "opacity-50", className)}>
       <button
-        type="button" role="switch" aria-checked={checked} disabled={disabled}
-        onClick={() => onChange(!checked)}
+        type="button" role="switch" aria-checked={checked} disabled={disabled} aria-label={ariaLabel}
+        onClick={(e) => { e.stopPropagation(); onChange(!checked); }}
         className={cn(
-          "relative mt-0.5 h-5 w-9 shrink-0 rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          checked ? "border-accent bg-accent" : "border-border-strong bg-surface-2",
+          "relative shrink-0",
+          sm ? "h-4 w-7" : "mt-0.5 h-5 w-9",
+          " rounded-full border transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          checked ? "border-brand bg-brand" : "border-border-strong bg-surface-2",
         )}
       >
         <span
-          className="absolute top-1/2 size-3.5 -translate-y-1/2 rounded-full bg-white shadow-sm"
-          style={{ insetInlineStart: checked ? "calc(100% - 17px)" : "2px", transition: "inset-inline-start 260ms var(--ease-spring)" }}
+          className={cn("absolute top-1/2 -translate-y-1/2 rounded-full bg-white shadow-sm", sm ? "size-2.5" : "size-3.5")}
+          style={{ insetInlineStart: checked ? (sm ? "calc(100% - 13px)" : "calc(100% - 17px)") : "2px", transition: "inset-inline-start 260ms var(--ease-spring)" }}
         />
       </button>
       {(label || hint) && (
@@ -72,7 +76,7 @@ export function Checkbox({ checked, onChange, label, indeterminate, className, d
         onClick={() => onChange(!checked)}
         className={cn(
           "grid size-4 shrink-0 place-items-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          checked || indeterminate ? "border-accent bg-accent text-accent-fg" : "border-border-strong bg-surface hover:border-accent",
+          checked || indeterminate ? "border-brand bg-brand text-brand-fg" : "border-border-strong bg-surface hover:border-accent",
         )}
       >
         {checked && !indeterminate && (

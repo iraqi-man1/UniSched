@@ -1,5 +1,6 @@
 import { isTauri } from "./utils";
 import type {
+  DistRules,
   Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
   ReportSettings, Role, SearchHit, Staff, UpdateInfo,
 } from "./types";
@@ -80,6 +81,8 @@ export const api = {
       call<{ deleted: number; halls_deleted: number }>("locations.delete", { id, delete_halls }),
     moveHalls: (hall_ids: number[], location_id: number | null) => call("locations.moveHalls", { hall_ids, location_id }),
     reorder: (ids: number[]) => call("locations.reorder", { ids }),
+    setActive: (id: number, active: boolean) =>
+      call<{ location: Location; freed: number; previous: Assignment[] }>("locations.setActive", { id, active }),
   },
   halls: {
     list: (location_id?: number) => call<Hall[]>("halls.list", location_id ? { location_id } : {}),
@@ -95,6 +98,8 @@ export const api = {
     delete: (ids: number[]) => call<{ deleted: number; snapshot: unknown[] }>("halls.delete", { ids }),
     restore: (snapshot: unknown[]) => call("halls.restore", { snapshot }),
     suggestions: () => call<{ subject: string[]; specialty: string[] }>("halls.suggestions"),
+    setActive: (ids: number[], active: boolean) =>
+      call<{ updated: number; freed: number; previous: Assignment[] }>("halls.setActive", { ids, active }),
   },
   dist: {
     summary: () => call<DistSummary>("dist.summary"),
@@ -102,8 +107,10 @@ export const api = {
     assign: (hall_id: number, staff_id: number, slot?: number, move = false) =>
       call<{ ok: boolean; slot: number; moved_from: string | null }>("dist.assign", { hall_id, staff_id, slot, move }),
     unassign: (staff_id: number) => call<{ previous: Assignment | null }>("dist.unassign", { staff_id }),
-    auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean }) =>
-      call<{ filled: number; summary: DistSummary; previous: Assignment[] }>("dist.auto", p),
+    auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean; location_ids?: number[] | null }) =>
+      call<{ filled: number; unfilled: number; summary: DistSummary; previous: Assignment[] }>("dist.auto", p),
+    rules: () => call<DistRules>("dist.rules"),
+    setRules: (p: Partial<DistRules>) => call<{ rules: DistRules; removed: number; previous: Assignment[] }>("dist.setRules", p),
     clear: (hall_ids?: number[]) => call<{ cleared: number; previous: Assignment[] }>("dist.clear", { hall_ids }),
     restore: (assignments: Assignment[]) => call("dist.restore", { assignments }),
   },

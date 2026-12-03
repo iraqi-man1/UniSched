@@ -26,8 +26,13 @@ def _proctors(ctx, hall_id: int) -> list[dict]:
 
 
 def _full(ctx, hall: dict) -> dict:
+    hall["active"] = bool(hall["active"])
+    hall["location_active"] = bool(hall["location_active"])
+    hall["live"] = hall["active"] and hall["location_active"]  # takes part in the exam
     hall["rows"] = _rows(ctx, hall["id"])
     hall["proctors"] = _proctors(ctx, hall["id"])
+    for p in hall["proctors"]:
+        p["ground_only"] = bool(p["ground_only"])
     hall["seats"] = sum(r["seats"] for r in hall["rows"])
     return hall
 
@@ -85,16 +90,35 @@ def _clean(data: dict, partial: bool = False) -> dict:
     return d
 
 
-HALL_SQL = """SELECT h.*, l.name AS location_name FROM halls h
+HALL_SQL = """SELECT h.*, l.name AS location_name, COALESCE(l.active, 1) AS location_active FROM halls h
                LEFT JOIN locations l ON l.id = h.location_id"""
 
 
-def list_(ctx, location_id: int | None = None) -> list[dict]:
+def list_(ctx, location_id: int | None = None, live_only: bool = False) -> list[dict]:
     if location_id:
         halls = ctx.db.all(HALL_SQL + " WHERE h.location_id = ? ORDER BY h.position, h.id", (location_id,))
     else:
         halls = ctx.db.all(HALL_SQL + " ORDER BY COALESCE(l.position, 1e9), h.position, h.id")
-    return [_full(ctx, h) for h in halls]
+    out = [_full(ctx, h) for h in halls]
+    return [h for h in out if h["live"]] if live_only else out
+
+
+def set_active(ctx, ids: list[int], active: bool) -> dict:
+    """Put halls in or out of the exam. A hall taken out loses its invigilators
+    (they become free for other halls); `previous` lets the UI undo that."""
+    from . import distribution
+    ids = [int(i) for i in ids]
+    if not ids:
+        return {"updated": 0, "freed": 0, "previous": []}
+    before = distribution.snapshot(ctx)
+    marks = ",".join("?" for _ in ids)
+    with ctx.db.tx() as db:
+        n = db.conn.execute(f"UPDATE halls SET active = ?, updated_at = datetime('now') WHERE id IN ({marks})",
+                            [1 if active else 0, *ids]).rowcount
+        freed = 0 if active else db.conn.execute(f"DELETE FROM assignments WHERE hall_id IN ({marks})", ids).rowcount
+    names = [r["name"] for r in ctx.db.all(f"SELECT name FROM halls WHERE id IN ({marks})", ids)]
+    ctx.db.log("hall.activate" if active else "hall.deactivate", "، ".join(names[:4]) + (" …" if len(names) > 4 else ""))
+    return {"updated": n, "freed": freed, "previous": before if freed else []}
 
 
 def get(ctx, id: int) -> dict:
@@ -231,10 +255,11 @@ def restore(ctx, snapshot: list[dict]) -> dict:
             if db.conn.execute("SELECT 1 FROM halls WHERE id = ?", (h["id"],)).fetchone():
                 continue
             db.conn.execute(
-                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position) VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active) VALUES (?,?,?,?,?,?,?,?)",
                 (h["id"], h["name"], h.get("location_id") if h.get("location_id") and db.conn.execute(
                     "SELECT 1 FROM locations WHERE id = ?", (h["location_id"],)).fetchone() else None,
-                 h.get("floor", 0), h["proctors_needed"], h.get("notes", ""), h.get("position", 0)),
+                 h.get("floor", 0), h["proctors_needed"], h.get("notes", ""), h.get("position", 0),
+                 1 if h.get("active", True) else 0),
             )
             _write_rows(db, h["id"], _clean_rows(h.get("rows", [])))
             for p in h.get("proctors", []):

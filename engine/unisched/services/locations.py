@@ -12,13 +12,35 @@ def _clean_name(name) -> str:
 
 
 def list_(ctx) -> list[dict]:
-    return ctx.db.all(
+    rows = ctx.db.all(
         """SELECT l.*,
                   (SELECT COUNT(*) FROM halls h WHERE h.location_id = l.id) AS halls,
-                  (SELECT COALESCE(SUM(h.proctors_needed),0) FROM halls h WHERE h.location_id = l.id) AS needed,
+                  (SELECT COUNT(*) FROM halls h WHERE h.location_id = l.id AND h.active = 1) AS active_halls,
+                  (SELECT COALESCE(SUM(h.proctors_needed),0) FROM halls h WHERE h.location_id = l.id AND h.active = 1) AS needed,
                   (SELECT COUNT(*) FROM assignments a JOIN halls h ON h.id = a.hall_id WHERE h.location_id = l.id) AS filled,
                   (SELECT COALESCE(SUM(r.seats),0) FROM hall_rows r JOIN halls h ON h.id = r.hall_id WHERE h.location_id = l.id) AS seats
            FROM locations l ORDER BY l.position, l.id""")
+    for r in rows:
+        r["active"] = bool(r["active"])
+    return rows
+
+
+def set_active(ctx, id: int, active: bool) -> dict:
+    """Put a whole location in or out of the exam. Its halls keep their own
+    switches; while the location is off none of them is used, and their
+    invigilators are freed (`previous` lets the UI undo that)."""
+    from . import distribution
+    if not ctx.db.scalar("SELECT 1 FROM locations WHERE id = ?", (id,)):
+        raise ServiceError("not_found", "Location not found")
+    before = distribution.snapshot(ctx)
+    with ctx.db.tx() as db:
+        db.conn.execute("UPDATE locations SET active = ? WHERE id = ?", (1 if active else 0, id))
+        freed = 0 if active else db.conn.execute(
+            "DELETE FROM assignments WHERE hall_id IN (SELECT id FROM halls WHERE location_id = ?)", (id,)).rowcount
+    ctx.db.log("location.activate" if active else "location.deactivate",
+               ctx.db.scalar("SELECT name FROM locations WHERE id = ?", (id,)) or str(id))
+    return {"location": next(l for l in list_(ctx) if l["id"] == id), "freed": freed,
+            "previous": before if freed else []}
 
 
 def create(ctx, name: str, notes: str = "") -> dict:

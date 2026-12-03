@@ -134,6 +134,13 @@ def test_auto_distribution(d):
     call(d, "staff.create", data={"name": "own", "specialty": "التحليلات"})
     call(d, "staff.create", data={"name": "head", "role": "head"})
     call(d, "staff.create", data={"name": "ex", "exempt": True})
+    # own-department rule on (default): "own" never watches an analytics hall
+    r = call(d, "dist.auto", roles=["teacher", "employee"], seed=1)
+    assert r["filled"] == 4 and r["unfilled"] == 2
+    assert "own" not in [p["name"] for h in call(d, "halls.list") for p in h["proctors"]]
+    call(d, "dist.restore", assignments=r["previous"])
+    # rule off: it is only a preference, so "own" fills the last place
+    call(d, "dist.setRules", strict_specialty=False)
     r = call(d, "dist.auto", roles=["teacher", "employee"], seed=1)
     assert r["filled"] == 5  # head excluded, exempt excluded
     assigned = [p["name"] for h in call(d, "halls.list") for p in h["proctors"]]
@@ -237,3 +244,51 @@ def _tiny_png():
     data = b"".join(raw for _ in range(4))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(data)) + chunk(b"IEND", b""))
+
+
+def test_own_department_rule(d):
+    h = call(d, "halls.create", data={"name": "A", "proctors_needed": 2,
+                                      "rows": [{"kind": "specialty", "label": "التحليلات المرضية", "seats": 5}]})
+    ana = call(d, "staff.create", data={"name": "ana", "specialty": "التحليلات"})["id"]
+    med = call(d, "staff.create", data={"name": "med", "specialty": "الطب"})["id"]
+    assert call(d, "dist.rules")["strict_specialty"] is True
+    with pytest.raises(ServiceError) as e:  # whole-word match: التحليلات ⊂ التحليلات المرضية
+        call(d, "dist.assign", hall_id=h["id"], staff_id=ana)
+    assert e.value.code == "own_specialty"
+    call(d, "dist.assign", hall_id=h["id"], staff_id=med)  # الطب is not المرضية
+    c = {x["name"]: x for x in call(d, "dist.candidates", hall_id=h["id"])}
+    assert c["ana"]["specialty_blocked"] and not c["med"]["specialty_blocked"]
+    # turning the rule off allows it; turning it on again removes the clash, with undo
+    call(d, "dist.setRules", strict_specialty=False)
+    call(d, "dist.assign", hall_id=h["id"], staff_id=ana)
+    r = call(d, "dist.setRules", strict_specialty=True)
+    assert r["removed"] == 1 and len(call(d, "halls.get", id=h["id"])["proctors"]) == 1
+
+
+def test_inactive_halls_and_locations(d):
+    loc = call(d, "locations.create", name="فوق النادي")
+    a = call(d, "halls.create", data={"name": "A", "proctors_needed": 1, "location_id": loc["id"]})
+    b = call(d, "halls.create", data={"name": "B", "proctors_needed": 1})
+    c = call(d, "halls.create", data={"name": "C", "proctors_needed": 1})
+    for i in range(5):
+        call(d, "staff.create", data={"name": f"p{i}"})
+    call(d, "halls.setActive", ids=[c["id"]], active=False)
+    r = call(d, "dist.auto", seed=3)
+    assert r["filled"] == 2 and call(d, "halls.get", id=c["id"])["proctors"] == []
+    s = call(d, "dist.summary")
+    assert s["needed"] == 2 and s["inactive_halls"] == 1
+    with pytest.raises(ServiceError) as e:
+        call(d, "dist.assign", hall_id=c["id"], staff_id=call(d, "dist.candidates")[0]["id"])
+    assert e.value.code == "hall_inactive"
+    # a location switched off frees its halls' invigilators; undo puts them back
+    r = call(d, "locations.setActive", id=loc["id"], active=False)
+    assert r["freed"] == 1 and call(d, "dist.summary")["needed"] == 1
+    call(d, "locations.setActive", id=loc["id"], active=True)
+    call(d, "dist.restore", assignments=r["previous"])
+    assert len(call(d, "halls.get", id=a["id"])["proctors"]) == 1
+    # auto limited to some locations (0 = halls without a location)
+    call(d, "dist.clear")
+    r = call(d, "dist.auto", location_ids=[loc["id"]], seed=1)
+    assert r["filled"] == 1 and len(call(d, "halls.get", id=b["id"])["proctors"]) == 0
+    # the printout lists only halls in the exam
+    assert [h["name"] for h in call(d, "halls.list", live_only=True)] == ["A", "B"]

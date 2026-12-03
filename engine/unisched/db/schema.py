@@ -72,6 +72,11 @@ MIGRATIONS: list[list[str]] = [
         )""",
         "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     ],
+    # 2: a location or a hall can be switched off for an exam without deleting it
+    [
+        "ALTER TABLE locations ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
+        "ALTER TABLE halls ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
+    ],
 ]
 
 

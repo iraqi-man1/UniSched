@@ -31,16 +31,18 @@ METHODS = {
 
     "locations.list": locations.list_, "locations.create": locations.create, "locations.update": locations.update,
     "locations.delete": locations.delete, "locations.moveHalls": locations.move_halls,
-    "locations.reorder": locations.reorder,
+    "locations.reorder": locations.reorder, "locations.setActive": locations.set_active,
 
     "halls.list": halls.list_, "halls.get": halls.get, "halls.create": halls.create,
     "halls.createMany": halls.create_many, "halls.update": halls.update, "halls.duplicate": halls.duplicate,
     "halls.applyStructure": halls.apply_structure, "halls.reorder": halls.reorder, "halls.delete": halls.delete,
     "halls.restore": halls.restore, "halls.suggestions": halls.suggestions,
+    "halls.setActive": halls.set_active,
 
     "dist.summary": distribution.summary, "dist.candidates": distribution.candidates,
     "dist.assign": distribution.assign, "dist.unassign": distribution.unassign, "dist.auto": distribution.auto,
     "dist.clear": distribution.clear, "dist.snapshot": distribution.snapshot, "dist.restore": distribution.restore,
+    "dist.rules": distribution.rules, "dist.setRules": distribution.set_rules,
 
     "reports.settings": reports.get_settings, "reports.saveSettings": reports.save_settings,
     "reports.resetSettings": reports.reset_settings, "reports.setLogo": reports.set_logo,

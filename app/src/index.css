@@ -22,15 +22,17 @@
   --canvas: #dde1e7;
   --accent: #2e7d57; --accent-hover: #276b4a; --accent-strong: #1f5a3d; --accent-soft: #e3f1e9;
   --accent-on-dark: #7fd0a4; --accent-fg: #ffffff;
+  /* solid fills (primary buttons, switches, checkboxes): deeper than the accent so they sit calmly next to the dark bar */
+  --brand: #22654a; --brand-hover: #1c5640; --brand-fg: #ffffff;
   --scroll: #c3c8d1; --scroll-hover: #9aa1ad;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
   --page-pad: 1.5rem; --row-pad: .625rem;
   color-scheme: light;
 }
-[data-accent="blue"] { --accent: #2b5fb3; --accent-hover: #244f96; --accent-strong: #1c4180; --accent-soft: #e5ecf8; --accent-on-dark: #8db4f2; }
-[data-accent="orange"] { --accent: #c25e10; --accent-hover: #a84f0b; --accent-strong: #8a4108; --accent-soft: #fbeadb; --accent-on-dark: #f5a866; }
-[data-accent="graphite"] { --accent: #4a5363; --accent-hover: #3c4451; --accent-strong: #2c323c; --accent-soft: #e7e9ed; --accent-on-dark: #c3cad6; }
+[data-accent="blue"] { --brand: #2a5799; --brand-hover: #234a83; --accent: #2b5fb3; --accent-hover: #244f96; --accent-strong: #1c4180; --accent-soft: #e5ecf8; --accent-on-dark: #8db4f2; }
+[data-accent="orange"] { --brand: #a9550f; --brand-hover: #91480c; --accent: #c25e10; --accent-hover: #a84f0b; --accent-strong: #8a4108; --accent-soft: #fbeadb; --accent-on-dark: #f5a866; }
+[data-accent="graphite"] { --brand: #434b59; --brand-hover: #373e4a; --accent: #4a5363; --accent-hover: #3c4451; --accent-strong: #2c323c; --accent-soft: #e7e9ed; --accent-on-dark: #c3cad6; }
 
 [data-theme="dark"] {
   --bg: #11141a; --surface: #181c23; --surface-2: #1f242d;
@@ -43,12 +45,13 @@
   --canvas: #0a0c10;
   --accent: #6cc596; --accent-hover: #84d3a9; --accent-strong: #a3e0bf; --accent-soft: #173226; --accent-fg: #0b1d13;
   --accent-on-dark: #6cc596;
+  --brand: #2b6a4b; --brand-hover: #327755; --brand-fg: #f2f7f4;
   --scroll: #3a414d; --scroll-hover: #545d6b;
   color-scheme: dark;
 }
-[data-theme="dark"][data-accent="blue"] { --accent: #7ba7ee; --accent-hover: #95b9f2; --accent-strong: #b4cdf6; --accent-soft: #19283f; --accent-fg: #0b1526; --accent-on-dark: #7ba7ee; }
-[data-theme="dark"][data-accent="orange"] { --accent: #f0a35e; --accent-hover: #f4b67d; --accent-strong: #f8cba1; --accent-soft: #3a2614; --accent-fg: #231205; --accent-on-dark: #f0a35e; }
-[data-theme="dark"][data-accent="graphite"] { --accent: #b7bfcc; --accent-hover: #c9cfda; --accent-strong: #dde1e8; --accent-soft: #262b34; --accent-fg: #12151a; --accent-on-dark: #b7bfcc; }
+[data-theme="dark"][data-accent="blue"] { --brand: #2e5690; --brand-hover: #36619f; --accent: #7ba7ee; --accent-hover: #95b9f2; --accent-strong: #b4cdf6; --accent-soft: #19283f; --accent-fg: #0b1526; --accent-on-dark: #7ba7ee; }
+[data-theme="dark"][data-accent="orange"] { --brand: #94501a; --brand-hover: #a35b20; --accent: #f0a35e; --accent-hover: #f4b67d; --accent-strong: #f8cba1; --accent-soft: #3a2614; --accent-fg: #231205; --accent-on-dark: #f0a35e; }
+[data-theme="dark"][data-accent="graphite"] { --brand: #4a5260; --brand-hover: #555e6d; --accent: #b7bfcc; --accent-hover: #c9cfda; --accent-strong: #dde1e8; --accent-soft: #262b34; --accent-fg: #12151a; --accent-on-dark: #b7bfcc; }
 
 [data-navtone="light"] {
   --sidebar: #f3f4f6; --sidebar-2: #e3e6eb; --sidebar-fg: #374151; --sidebar-muted: #6b7280; --sidebar-strong: #111827;
@@ -86,6 +89,9 @@
   --color-sidebar-hover: var(--sidebar-hover);
   --color-canvas: var(--canvas);
   --color-accent: var(--accent);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-fg: var(--brand-fg);
   --color-accent-hover: var(--accent-hover);
   --color-accent-strong: var(--accent-strong);
   --color-accent-soft: var(--accent-soft);
@@ -130,33 +136,90 @@ button { cursor: default; }
 .u-press:active:not(:disabled) { transform: scale(.97); }
 .u-lift { transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out), border-color 180ms; }
 .u-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -12px rgb(0 0 0 / .28); }
-.u-page { animation: u-fade 200ms var(--ease-out) both; }
+/* Page change: the new page fades in, opacity only (a transform would make a containing block and shift fixed bars). */
+.u-page { animation: u-page-in 200ms var(--ease-out) both; }
+/* Content that changes inside a page (tabs, filters): a small fade, never the page fade again. */
+.u-swap { animation: u-fade 160ms var(--ease-out) both; }
+/* Lists and card grids: children arrive one after another, 30 ms apart, capped at 300 ms. */
+.u-stagger > * { animation: u-rise 320ms var(--ease-out) both; }
+.u-stagger > *:nth-child(2) { animation-delay: 30ms; }  .u-stagger > *:nth-child(3) { animation-delay: 60ms; }
+.u-stagger > *:nth-child(4) { animation-delay: 90ms; }  .u-stagger > *:nth-child(5) { animation-delay: 120ms; }
+.u-stagger > *:nth-child(6) { animation-delay: 150ms; } .u-stagger > *:nth-child(7) { animation-delay: 180ms; }
+.u-stagger > *:nth-child(8) { animation-delay: 210ms; } .u-stagger > *:nth-child(9) { animation-delay: 240ms; }
+.u-stagger > *:nth-child(10) { animation-delay: 270ms; } .u-stagger > *:nth-child(n + 11) { animation-delay: 300ms; }
 .u-rise { animation: u-rise 320ms var(--ease-out) both; animation-delay: calc(min(var(--i, 0) * 30ms, 300ms)); }
 .u-pop { animation: u-pop 420ms var(--ease-spring) both; }
 .u-dialog { animation: u-dialog 220ms var(--ease-out) both; }
 .u-menu { animation: u-menu 170ms var(--ease-out) both; }
 .u-menu > * { animation: u-fade 200ms var(--ease-out) both; }
 .u-toast-in { animation: u-toast 260ms var(--ease-out) both; }
-.u-toast-out { animation: u-toast-out 200ms var(--ease-out) both; }
+.u-toast-out { animation: u-toast-out 200ms cubic-bezier(.4, 0, 1, 1) both; } /* exits use ease-in */
 .u-bar-up { animation: u-bar 320ms var(--ease-spring) both; }
 .u-grow-x { animation: u-grow-x 650ms var(--ease-out) both; transform-origin: var(--origin, right); }
-.u-skel { background: linear-gradient(90deg, var(--surface-2) 0%, color-mix(in srgb, var(--surface-2) 60%, var(--border)) 50%, var(--surface-2) 100%); background-size: 200% 100%; animation: u-shimmer 1.3s linear infinite; border-radius: 6px; }
+.u-skel { border-radius: 6px;
+  background: linear-gradient(90deg, var(--surface-2) 25%, color-mix(in srgb, var(--surface-2) 40%, var(--surface)) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%; animation: u-shimmer 1.4s ease-in-out infinite; }
 .u-jiggle { animation: u-jiggle 260ms ease-in-out infinite alternate; }
+.u-jiggle-b { animation: u-jiggle 260ms ease-in-out -130ms infinite alternate-reverse; }
+/* nav labels that appear (bar widened, compaction relaxed) fade in instead of popping */
+.u-nav-label { animation: u-fade 260ms var(--ease-out) both; }
+/* count badge: pops when its number changes (remounted by key) */
+.u-badge-pulse { animation: u-badge 620ms var(--ease-spring) both; }
+/* auto-hide: the bar waits just outside its edge (direction follows RTL) */
+.u-hide-top { transform: translateY(-110%); }
+.u-hide-start { transform: translateX(-105%); } [dir="rtl"] .u-hide-start { transform: translateX(105%); }
+.u-hide-end { transform: translateX(105%); } [dir="rtl"] .u-hide-end { transform: translateX(-105%); }
+
+/* theme or accent change: every colour cross-fades (class set on <html> for 380 ms) */
+:root.u-theme-anim, :root.u-theme-anim *, :root.u-theme-anim *::before, :root.u-theme-anim *::after {
+  transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease, fill 320ms ease, stroke 320ms ease !important;
+}
+
+/* ---- View Transitions: the bar moving to another edge, focus mode */
+::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 180ms; }
+/* the page glides to its new box and is never stretched */
+::view-transition-group(main) { overflow: clip; }
+::view-transition-old(main) { display: none; }
+::view-transition-new(main) { animation: none; width: 100%; height: 100%; object-fit: none; object-position: top center; }
+@keyframes u-vt-out-l { to { transform: translateX(-100%); opacity: 0; } }
+@keyframes u-vt-out-r { to { transform: translateX(100%); opacity: 0; } }
+@keyframes u-vt-out-t { to { transform: translateY(-100%); opacity: 0; } }
+@keyframes u-vt-out-b { to { transform: translateY(120%); opacity: 0; } }
+@keyframes u-vt-in-l { from { transform: translateX(-100%); opacity: 0; } }
+@keyframes u-vt-in-r { from { transform: translateX(100%); opacity: 0; } }
+@keyframes u-vt-in-t { from { transform: translateY(-100%); opacity: 0; } }
+@keyframes u-vt-in-b { from { transform: translateY(120%); opacity: 0; } }
+/* :only-child = the bar exists in one of the two states only (it changed edge): out through its edge, in from its edge */
+::view-transition-old(nav-start):only-child { animation: u-vt-out-l 300ms cubic-bezier(0.4, 0, 1, 1) both; }
+::view-transition-new(nav-start):only-child { animation: u-vt-in-l 420ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+::view-transition-old(nav-end):only-child { animation: u-vt-out-r 300ms cubic-bezier(0.4, 0, 1, 1) both; }
+::view-transition-new(nav-end):only-child { animation: u-vt-in-r 420ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+:root[dir="rtl"]::view-transition-old(nav-start):only-child { animation-name: u-vt-out-r; }
+:root[dir="rtl"]::view-transition-new(nav-start):only-child { animation-name: u-vt-in-r; }
+:root[dir="rtl"]::view-transition-old(nav-end):only-child { animation-name: u-vt-out-l; }
+:root[dir="rtl"]::view-transition-new(nav-end):only-child { animation-name: u-vt-in-l; }
+::view-transition-old(nav-top):only-child { animation: u-vt-out-t 300ms cubic-bezier(0.4, 0, 1, 1) both; }
+::view-transition-new(nav-top):only-child { animation: u-vt-in-t 420ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+::view-transition-old(nav-bottom):only-child { animation: u-vt-out-b 300ms cubic-bezier(0.4, 0, 1, 1) both; }
+::view-transition-new(nav-bottom):only-child { animation: u-vt-in-b 420ms 120ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .u-draw { stroke-dasharray: 60; stroke-dashoffset: 60; animation: u-draw 600ms 150ms var(--ease-out) forwards; }
 .u-burst { animation: u-burst 700ms var(--ease-out) both; }
 .u-shimmer-gold { background: linear-gradient(90deg, transparent, #f1cf7b, #c8963a, transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: u-gold 1.1s linear infinite; }
 
 @keyframes u-fade { from { opacity: 0 } to { opacity: 1 } }
+@keyframes u-page-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes u-badge { 0% { transform: scale(.4); opacity: 0 } 45% { transform: scale(1.25); opacity: 1 } 100% { transform: scale(1) } }
 @keyframes u-rise { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
 @keyframes u-pop { 0% { transform: scale(.4); opacity: 0 } 65% { transform: scale(1.12); opacity: 1 } 100% { transform: scale(1) } }
 @keyframes u-dialog { from { opacity: 0; transform: translateY(6px) scale(.97) } to { opacity: 1; transform: none } }
 @keyframes u-menu { from { opacity: 0; transform: scale(.86) } to { opacity: 1; transform: none } }
 @keyframes u-toast { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: none } }
-@keyframes u-toast-out { to { opacity: 0; transform: translateX(var(--out, -40px)) } }
+@keyframes u-toast-out { to { opacity: 0; transform: translateX(calc(var(--dirx) * -24px)) } }
 @keyframes u-bar { from { opacity: 0; transform: translate(-50%, 24px) } to { opacity: 1; transform: translate(-50%, 0) } }
 @keyframes u-grow-x { from { transform: scaleX(0) } to { transform: scaleX(1) } }
-@keyframes u-shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
-@keyframes u-jiggle { from { transform: rotate(-1.4deg) } to { transform: rotate(1.4deg) } }
+@keyframes u-shimmer { from { background-position: 150% 0 } to { background-position: -50% 0 } }
+@keyframes u-jiggle { from { rotate: -1.4deg } to { rotate: 1.4deg } }
 @keyframes u-draw { to { stroke-dashoffset: 0 } }
 @keyframes u-burst { from { transform: scale(.6); opacity: .9 } to { transform: scale(1.7); opacity: 0 } }
 @keyframes u-gold { from { background-position: -40% 0 } to { background-position: 140% 0 } }

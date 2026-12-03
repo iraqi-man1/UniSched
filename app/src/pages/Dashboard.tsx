@@ -97,7 +97,7 @@ export default function Dashboard() {
               {d.needed && !d.open ? t("dash.ready") : d.shortfall ? t("dash.shortfall", { n: d.shortfall }) : t("dash.openN", { n: d.open })}
             </div>
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-2">
-              <div className="u-grow-x h-full rounded-full bg-accent" style={{ width: `${pct}%`, ["--origin" as string]: dir === "rtl" ? "right" : "left" }} />
+              <div className="u-grow-x h-full rounded-full bg-brand" style={{ width: `${pct}%`, ["--origin" as string]: dir === "rtl" ? "right" : "left" }} />
             </div>
           </div>
           <span dir="ltr" className="tabular text-[22px] font-bold">{pct}%</span>
@@ -122,7 +122,7 @@ export default function Dashboard() {
                     {h.name}{h.location_name && <span className="text-muted"> · {h.location_name}</span>}
                   </span>
                   <span className="h-2.5 overflow-hidden rounded-full bg-surface-2">
-                    <span className={cn("u-grow-x block h-full rounded-full", full ? "bg-accent" : "bg-warning")}
+                    <span className={cn("u-grow-x block h-full rounded-full", full ? "bg-brand" : "bg-warning")}
                       style={{ width: `${w}%`, animationDelay: `${Math.min(i * 30, 300)}ms`, ["--origin" as string]: dir === "rtl" ? "right" : "left" }} />
                   </span>
                   <span dir="ltr" className="tabular w-10 text-end text-xs text-muted">{h.filled}/{h.proctors_needed}</span>
@@ -143,7 +143,7 @@ export default function Dashboard() {
                   <div key={r} className="grid grid-cols-[7rem_1fr_2rem] items-center gap-3 text-[13px]">
                     <span>{t(`role.${r}` as Key)}</span>
                     <span className="h-2 overflow-hidden rounded-full bg-surface-2">
-                      <span className="u-grow-x block h-full rounded-full bg-accent/70" style={{ width: `${(n / max) * 100}%`, ["--origin" as string]: dir === "rtl" ? "right" : "left" }} />
+                      <span className="u-grow-x block h-full rounded-full bg-brand/70" style={{ width: `${(n / max) * 100}%`, ["--origin" as string]: dir === "rtl" ? "right" : "left" }} />
                     </span>
                     <span className="tabular text-end text-muted">{n}</span>
                   </div>

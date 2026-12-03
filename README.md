@@ -45,11 +45,11 @@ UniSched builds the invigilation plan for an exam session. You enter the departm
 | **Staff** | Add people with a role: head of department, rapporteur, employee or teacher. Add a specialty and phone. Paste a whole list from Excel. |
 | **Exempt** | Exempt a person with one switch, with an optional reason. Exempt people never appear in any distribution choice, and exempting someone removes them from their hall. |
 | **Ground floor only** | Mark a person "حامل" (pregnant). She is then placed only in ground-floor halls, both by hand and by auto-distribution. |
-| **Places** | Group halls by place, e.g. "البناية الجديدة" or "فوق النادي". Move halls between places. |
+| **Places** | Group halls by place, e.g. "البناية الجديدة" or "فوق النادي". Move halls between places. Switch a place or a single hall on or off for an exam: halls that are off are not distributed or printed. |
 | **Halls** | Add many halls at once. Set each hall's floor (ground, first, second…) and how many invigilators it needs. Duplicate and reorder halls. |
 | **Seating rows** | Each row is a stage, subject, specialty or an empty row, with its seat count. A live seat map shows the result. You can copy one structure to other halls. |
-| **Distribution** | Auto-fill takes teachers first, then the other roles you tick. It shuffles every session and avoids putting a person in a hall that seats their own specialty. You can also assign by hand or with drag and drop, swap and move people, and undo any step. No one is ever in two halls. |
-| **Export** | Export to **PDF** or editable **Word**, in Arabic or English. Choose up to two logos, header lines, title, date, notes, signatures, orientation and font size. Three layouts: the distribution sheet, a card per hall, or the staff list. **Excel** export is also available. |
+| **Distribution** | One button distributes every location, or only the ones you tick. Auto-fill takes teachers first, then the other roles you tick, and shuffles every session. With the own-department rule (on by default), nobody invigilates a hall that seats their own specialty, by hand or automatically. You can also assign by hand or with drag and drop, swap and move people, and undo any step. No one is ever in two halls. |
+| **Export** | Export to **PDF** or editable **Word**, in Arabic or English. The distribution sheet lists hall, seats, and each invigilator on their own line with a place to sign (the seating structure is optional). Choose up to two logos, header lines, title, date, notes, signatures, orientation and font size. Three layouts: the distribution sheet, a card per hall, or the staff list. **Excel** export is also available. |
 | **Your data** | Everything is kept in a local SQLite file. You can back up and restore it, and see an activity log. |
 | **Updates** | Updates come from GitHub releases and are checked with SHA-256 before installing. |
 

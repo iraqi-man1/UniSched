@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { PageId } from "./router";
 
 /** Appearance and navigation preferences, stored in localStorage with the app prefix. */
@@ -34,6 +35,28 @@ const DEFAULT_NAV: NavPrefs = {
 };
 
 const K = (k: string) => `unisched.${k}`;
+
+/** True when motion is off: the app's own setting, or the system's when the app follows it. */
+export function motionReduced() {
+  const m = document.documentElement.dataset.motion;
+  return m === "reduce" || (m !== "full" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+
+/** Run a layout change as a View Transition: the old bar slides out through its edge,
+ *  the new one slides in from its own, and the page glides to its new box. */
+export function withTransition(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!doc.startViewTransition || motionReduced()) { change(); return; }
+  doc.startViewTransition(() => flushSync(change));
+}
+
+/** Colours cross-fade for 320 ms when the theme or accent changes. */
+export function animateThemeChange() {
+  if (motionReduced()) return;
+  const root = document.documentElement;
+  root.classList.add("u-theme-anim");
+  setTimeout(() => root.classList.remove("u-theme-anim"), 380);
+}
 const read = <T,>(k: string, d: T): T => (localStorage.getItem(K(k)) as T | null) ?? d;
 
 function readNav(): NavPrefs {
@@ -54,7 +77,7 @@ interface Prefs {
 }
 type Ctx = Prefs & {
   set: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void;
-  setNav: (patch: Partial<NavPrefs>) => void;
+  setNav: (patch: Partial<NavPrefs>, animate?: boolean) => void;
   resetNav: () => void;
   resolvedTheme: "light" | "dark";
 };
@@ -94,19 +117,29 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
   const set = useCallback(<K extends keyof Prefs>(k: K, v: Prefs[K]) => {
     if (k !== "nav") localStorage.setItem(K(k), k === "autoUpdate" ? (v ? "1" : "0") : String(v));
+    if (k === "theme" || k === "accent" || k === "navTone") animateThemeChange();
     setP((o) => ({ ...o, [k]: v }));
   }, []);
-  const setNav = useCallback((patch: Partial<NavPrefs>) => {
-    setP((o) => {
+  const navNow = useRef(p.nav);
+  navNow.current = p.nav;
+  /** Moving the bar uses the View Transition; a side bar changing only its size animates its width in CSS. */
+  const setNav = useCallback((patch: Partial<NavPrefs>, animate = true) => {
+    const apply = () => setP((o) => {
       const nav = { ...o.nav, ...patch };
       localStorage.setItem(K("nav"), JSON.stringify(nav));
       return { ...o, nav };
     });
+    const cur = navNow.current;
+    const side = cur.position === "start" || cur.position === "end";
+    const sizeOnly = Object.keys(patch).every((k) => k === "size" || k === "width");
+    const layout = Object.keys(patch).some((k) => k === "position" || k === "size");
+    if (animate && layout && !(sizeOnly && side && patch.size !== "autohide" && cur.size !== "autohide")) withTransition(apply);
+    else apply();
   }, []);
-  const resetNav = useCallback(() => {
+  const resetNav = useCallback(() => withTransition(() => {
     localStorage.removeItem(K("nav"));
     setP((o) => ({ ...o, nav: DEFAULT_NAV }));
-  }, []);
+  }), []);
   const v = useMemo(() => ({ ...p, set, setNav, resetNav, resolvedTheme }), [p, set, setNav, resetNav, resolvedTheme]);
   return <PrefsCtx.Provider value={v}>{children}</PrefsCtx.Provider>;
 }

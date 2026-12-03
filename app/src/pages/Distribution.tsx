@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Baby, Building2, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, UserPlus, X } from "lucide-react";
+import { Baby, Building2, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, UserPlus, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import { ROLES, type Candidate, type Hall, type Role } from "../lib/types";
+import { ROLES, type Candidate, type Hall, type Location, type Role } from "../lib/types";
 import { Card, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -44,7 +44,8 @@ export default function DistributionPage({ id }: { id?: string }) {
     if (focusId && halls.data) document.querySelector(`[data-hall="${focusId}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [focusId, halls.data]);
 
-  const all = halls.data ?? [];
+  const every = halls.data ?? [];
+  const all = every.filter((h) => h.live); // halls switched off are not part of this exam
   const color = useLabelColors(all.map((h) => h.rows));
   const shown = all.filter((h) => (!loc || h.location_id === loc) &&
     (filter === "all" || (filter === "open" ? h.proctors.length < h.proctors_needed : h.proctors.length >= h.proctors_needed)));
@@ -101,7 +102,7 @@ export default function DistributionPage({ id }: { id?: string }) {
       </>} />
 
       {loading ? <Skeleton className="h-96" /> : !all.length ? (
-        <Card><EmptyState icon={<Building2 />} title={t("dist.noHalls")} body={t("dist.noHallsBody")} action={<Button variant="primary" onClick={() => navigate("halls")}><Plus />{t("halls.addHalls")}</Button>} /></Card>
+        <Card><EmptyState icon={<Building2 />} title={every.length ? t("dist.noLiveHalls") : t("dist.noHalls")} body={every.length ? t("dist.noLiveHallsBody") : t("dist.noHallsBody")} action={<Button variant="primary" onClick={() => navigate("halls")}><Plus />{t("halls.addHalls")}</Button>} /></Card>
       ) : (
         <>
           {/* numbers */}
@@ -113,6 +114,12 @@ export default function DistributionPage({ id }: { id?: string }) {
               </Card>
             ))}
           </div>
+          {s.inactive_halls > 0 && (
+            <div className="u-rise mb-4 flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-[13px] text-muted">
+              <DoorClosed className="size-4" />{t("dist.inactiveNote", { n: s.inactive_halls })}
+              <button className="ms-auto text-accent hover:underline" onClick={() => navigate("halls")}>{t("dist.manageHalls")}</button>
+            </div>
+          )}
           {s.shortfall > 0 && (
             <div className="u-rise mb-4 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-4 py-2.5 text-[13px] text-warning">
               <TriangleAlert className="size-4" />{t("dist.shortfall", { n: s.shortfall })}
@@ -122,7 +129,7 @@ export default function DistributionPage({ id }: { id?: string }) {
           <div className="grid gap-4 xl:grid-cols-[1fr_19rem]">
             <div className="min-w-0">
               <div className="mb-3 flex flex-wrap items-center gap-3">
-                <Select<number> className="w-56" value={loc} onChange={setLoc} options={[{ value: 0, label: t("halls.allLocations") }, ...(locs.data ?? []).map((l) => ({ value: l.id, label: l.name }))]} />
+                <Select<number> className="w-56" value={loc} onChange={setLoc} options={[{ value: 0, label: t("halls.allLocations") }, ...(locs.data ?? []).filter((l) => l.active).map((l) => ({ value: l.id, label: l.name }))]} />
                 <Segmented<Filter> value={filter} onChange={setFilter} options={[
                   { value: "all", label: t("dist.filterAll") }, { value: "open", label: t("dist.filterOpen") }, { value: "full", label: t("dist.filterFull") },
                 ]} />
@@ -244,7 +251,7 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
     api.dist.candidates(target.hall.id).then(setList);
   }, [target]);
   const shown = (list ?? []).filter((c) => !q || c.name.includes(q) || c.specialty.includes(q))
-    .sort((a, b) => Number(a.floor_blocked) - Number(b.floor_blocked));
+    .sort((a, b) => Number(a.floor_blocked || a.specialty_blocked) - Number(b.floor_blocked || b.specialty_blocked));
   return (
     <Dialog open={!!target} onClose={onClose} title={`${t("dist.pick")} — ${target?.hall.name ?? ""}`} description={t("dist.slot", { n: target?.slot ?? 1 })}>
       <div className="grid gap-3">
@@ -252,20 +259,20 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(shown.length - 1, a + 1)); }
             if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
-            if (e.key === "Enter" && shown[active] && !shown[active].floor_blocked) onPick(shown[active]);
+            if (e.key === "Enter" && shown[active] && !shown[active].floor_blocked && !shown[active].specialty_blocked) onPick(shown[active]);
           }} />
         <div className="max-h-[50vh] overflow-auto rounded-md border border-border">
           {!list && <div className="grid gap-2 p-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-8" />)}</div>}
           {list && !shown.length && <p className="p-4 text-center text-[13px] text-muted">{t("dist.noCandidates")}</p>}
           {shown.map((c, i) => (
-            <button key={c.id} onMouseEnter={() => setActive(i)} onClick={() => onPick(c)} disabled={c.floor_blocked}
+            <button key={c.id} onMouseEnter={() => setActive(i)} onClick={() => onPick(c)} disabled={c.floor_blocked || c.specialty_blocked}
               className={cn("flex w-full items-center gap-2 border-b border-border px-3 py-2 text-start text-[13px] last:border-0 disabled:opacity-50", i === active && "bg-surface-2")}>
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate font-medium", c.hall_id && "text-muted")}>{c.name}</span>
                 <span className="block truncate text-[11.5px] text-muted">{t(`role.${c.role}` as Key)}{c.specialty && ` · ${c.specialty}`}</span>
               </span>
               {c.ground_only && <Badge tone={c.floor_blocked ? "danger" : "warning"}><Baby />{t("dist.groundOnly")}</Badge>}
-              {c.own_specialty && <Badge tone="warning">{t("dist.ownSpecialty")}</Badge>}
+              {c.own_specialty && <Badge tone={c.specialty_blocked ? "danger" : "warning"}>{t("dist.ownSpecialty")}</Badge>}
               {c.hall_id ? <Badge>{t("dist.alreadyIn", { hall: c.hall_name })}</Badge> : <Badge tone="success">{t("dist.free")}</Badge>}
             </button>
           ))}
@@ -275,7 +282,12 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
   );
 }
 
-function AutoDialog({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: (r: Awaited<ReturnType<typeof api.dist.auto>>) => void }) {
+/** Auto-distribution over all locations in the exam, or the ones ticked. Also holds the own-department rule. */
+export function AutoDialog({ open, onClose, onDone, initialLocations = null }: {
+  open: boolean; onClose: () => void; onDone: (r: Awaited<ReturnType<typeof api.dist.auto>>) => void;
+  /** null: every location */
+  initialLocations?: number[] | null;
+}) {
   const { t } = useI18n();
   const toast = useToast();
   const [roles, setRoles] = useState<Set<Role>>(new Set(["teacher", "employee"]));
@@ -283,15 +295,78 @@ function AutoDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
   const [shuffle, setShuffle] = useState(true);
   const [avoid, setAvoid] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [locs, setLocs] = useState<Location[] | null>(null);
+  const [loose, setLoose] = useState(0); // halls in the exam without a location
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [strict, setStrict] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    Promise.all([api.locations.list(), api.halls.list(), api.dist.rules()]).then(([ls, hs, r]) => {
+      const on = ls.filter((l) => l.active && l.active_halls);
+      setLocs(on);
+      const n = hs.filter((h) => h.live && !h.location_id).length;
+      setLoose(n);
+      const all = [...on.map((l) => l.id), ...(n ? [0] : [])];
+      setPicked(new Set(initialLocations ? all.filter((id) => initialLocations.includes(id)) : all));
+      setStrict(r.strict_specialty);
+    }).catch((e) => toast.fail(e));
+  }, [open, initialLocations, toast]);
+
+  const options = [...(locs ?? []).map((l) => ({ id: l.id, name: l.name, n: l.active_halls })),
+    ...(loose ? [{ id: 0, name: t("halls.noLocation"), n: loose }] : [])];
+  const everything = options.length > 0 && options.every((o) => picked.has(o.id));
+
+  const setRule = async (v: boolean) => {
+    setStrict(v);
+    try {
+      const r = await api.dist.setRules({ strict_specialty: v });
+      if (r.removed) {
+        dataChanged();
+        toast.success(t("dist.ruleRemoved", { n: r.removed }), { label: t("undo"), run: async () => {
+          await api.dist.setRules({ strict_specialty: false }); await api.dist.restore(r.previous); dataChanged(); setStrict(false);
+        } });
+      }
+    } catch (e) { setStrict(!v); toast.fail(e); }
+  };
+
   const run = async () => {
     setBusy(true);
-    try { onDone(await api.dist.auto({ roles: [...roles], keep_existing: keep, shuffle, avoid_own_specialty: avoid })); }
+    try {
+      onDone(await api.dist.auto({ roles: [...roles], keep_existing: keep, shuffle, avoid_own_specialty: avoid,
+        location_ids: everything ? null : [...picked] }));
+      dataChanged();
+      onClose();
+    }
     catch (e) { toast.fail(e); } finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={onClose} title={t("dist.autoTitle")} description={t("dist.autoBody")}
-      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={!roles.size} onClick={run}><Shuffle />{t("dist.run")}</Button></>}>
+    <Dialog open={open} onClose={onClose} title={everything ? t("dist.autoAllTitle") : t("dist.autoTitle")} description={t("dist.autoBody")}
+      footer={<><Button onClick={onClose}>{t("cancel")}</Button>
+        <Button variant="primary" loading={busy} disabled={!roles.size || !picked.size} onClick={run}><Shuffle />{everything ? t("dist.runAll") : t("dist.run")}</Button></>}>
       <div className="grid gap-5">
+        <div>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="text-[13px] font-medium">{t("dist.locations")}</span>
+            {options.length > 1 && (
+              <button type="button" className="text-[12.5px] text-accent hover:underline"
+                onClick={() => setPicked(everything ? new Set() : new Set(options.map((o) => o.id)))}>
+                {everything ? t("dist.selectNone") : t("dist.selectAll")}
+              </button>
+            )}
+          </div>
+          {!locs ? <Skeleton className="h-10" /> : !options.length ? (
+            <p className="rounded-md border border-dashed border-border-strong/70 px-3 py-2.5 text-[12.5px] text-muted">{t("dist.noLiveHalls")}</p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {options.map((o) => (
+                <Checkbox key={o.id} className="rounded-md border border-border px-3 py-2" checked={picked.has(o.id)}
+                  label={<span className="flex items-center gap-2"><span className="truncate">{o.name}</span><span className="text-[11.5px] font-normal text-muted">{t("halls.nHalls", { n: o.n })}</span></span>}
+                  onChange={(v) => setPicked((s) => { const n = new Set(s); if (v) n.add(o.id); else n.delete(o.id); return n; })} />
+              ))}
+            </div>
+          )}
+        </div>
         <div>
           <div className="mb-2 text-[13px] font-medium">{t("dist.roles")}</div>
           <div className="grid grid-cols-2 gap-2">
@@ -301,11 +376,13 @@ function AutoDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
             ))}
           </div>
         </div>
+        <div className="grid gap-4 rounded-lg border border-border p-3.5">
+          <Switch checked={!!strict} disabled={strict === null} onChange={setRule} label={t("dist.ruleOwn")} hint={t("dist.ruleOwnHint")} />
+          {strict === false && <Switch checked={avoid} onChange={setAvoid} label={t("dist.avoidOwn")} hint={t("dist.avoidOwnHint")} />}
+        </div>
         <Switch checked={keep} onChange={setKeep} label={t("dist.keepExisting")} />
         <Switch checked={shuffle} onChange={setShuffle} label={t("dist.shuffle")} />
-        <Switch checked={avoid} onChange={setAvoid} label={t("dist.avoidOwn")} hint={t("dist.avoidOwnHint")} />
       </div>
     </Dialog>
   );
 }
-

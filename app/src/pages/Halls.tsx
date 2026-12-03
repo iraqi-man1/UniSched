@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, Copy, CopyPlus, DoorOpen, FolderInput, MapPin, MoreHorizontal, Pencil,
-  Plus, Save, Trash2, UserCheck, Users, X,
+  Plus, Save, Shuffle, Trash2, UserCheck, Users, X,
 } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, FLOORS, useI18n, type Key } from "../lib/i18n";
@@ -13,12 +13,13 @@ import { Card, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Field, Input } from "../components/ui/input";
 import { Badge } from "../components/ui/badge";
-import { Checkbox, NumberField, Segmented } from "../components/ui/controls";
+import { Checkbox, NumberField, Segmented, Switch } from "../components/ui/controls";
 import { Select } from "../components/ui/select";
 import { Dialog, useConfirm } from "../components/ui/dialog";
 import { useToast } from "../components/ui/toast";
 import { useContextMenu, type MenuEntry } from "../components/ui/contextmenu";
 import { EmptyState, Skeleton } from "../components/ui/misc";
+import { AutoDialog } from "./Distribution";
 
 /* ------------------------------------------------------------ label colours */
 
@@ -97,6 +98,34 @@ function HallsList() {
   const [adding, setAdding] = useState(false);
   const [locDialog, setLocDialog] = useState<Partial<Location> | null>(null);
   const [applyFrom, setApplyFrom] = useState<Hall | null>(null);
+  const [auto, setAuto] = useState<number[] | null | undefined>(undefined); // undefined: closed; null: all locations
+
+  /** Put halls or a location in or out of the exam; offers undo when invigilators were freed. */
+  const toggleHalls = async (hs: Hall[], on: boolean) => {
+    try {
+      const r = await api.halls.setActive(hs.map((h) => h.id), on);
+      dataChanged();
+      const name = hs.length === 1 ? hs[0].name : t("halls.nHalls", { n: hs.length });
+      const msg = on ? t("halls.nowActive", { name }) : r.freed ? t("halls.nowInactiveFreed", { name, n: r.freed }) : t("halls.nowInactive", { name });
+      toast.success(msg, { label: t("undo"), run: async () => {
+        await api.halls.setActive(hs.map((h) => h.id), !on);
+        if (r.previous.length) await api.dist.restore(r.previous);
+        dataChanged();
+      } });
+    } catch (e) { toast.fail(e); }
+  };
+  const toggleLocation = async (l: Location, on: boolean) => {
+    try {
+      const r = await api.locations.setActive(l.id, on);
+      dataChanged();
+      const msg = on ? t("halls.nowActive", { name: l.name }) : r.freed ? t("halls.nowInactiveFreed", { name: l.name, n: r.freed }) : t("halls.nowInactive", { name: l.name });
+      toast.success(msg, { label: t("undo"), run: async () => {
+        await api.locations.setActive(l.id, !on);
+        if (r.previous.length) await api.dist.restore(r.previous);
+        dataChanged();
+      } });
+    } catch (e) { toast.fail(e); }
+  };
 
   useEffect(() => {
     const on = () => setAdding(true);
@@ -124,6 +153,7 @@ function HallsList() {
       { label: t("halls.editStructure"), icon: <Pencil />, run: () => navigate("halls", h.id) },
       { label: t("duplicate"), icon: <Copy />, run: async () => { await api.halls.duplicate(h.id); dataChanged(); } },
       { label: t("halls.applyTo"), icon: <CopyPlus />, run: () => setApplyFrom(h) },
+      { label: h.active ? t("halls.deactivate") : t("halls.activate"), icon: <DoorOpen />, run: () => toggleHalls([h], !h.active) },
       "sep",
       ...(locs.data ?? []).filter((l) => l.id !== h.location_id).map<MenuEntry>((l) => ({
         label: `${t("halls.moveTo")}: ${l.name}`, icon: <FolderInput />, run: async () => { await api.locations.moveHalls([h.id], l.id); dataChanged(); toast.success(t("halls.moved")); },
@@ -137,6 +167,8 @@ function HallsList() {
 
   const locMenu = (e: React.MouseEvent, l: Location) => menu(e, [
     { label: t("rename"), icon: <Pencil />, run: () => setLocDialog(l) },
+    { label: l.active ? t("halls.deactivate") : t("halls.activate"), icon: <DoorOpen />, run: () => toggleLocation(l, !l.active) },
+    { label: t("halls.autoHere"), icon: <Shuffle />, run: () => setAuto([l.id]) },
     "sep",
     { label: t("halls.deleteLocation"), icon: <Trash2 />, danger: true, run: async () => {
       const r = await confirm({ title: `${t("halls.deleteLocation")}: ${l.name}`, body: t("halls.deleteLocationBody"), confirm: t("delete"), danger: true,
@@ -152,6 +184,7 @@ function HallsList() {
   return (
     <Page>
       <PageHeader title={t("page.halls")} subtitle={t("halls.subtitle")} actions={<>
+        <Button onClick={() => setAuto(null)} disabled={!all.some((h) => h.live)}><Shuffle />{t("halls.autoAll")}</Button>
         <Button onClick={() => setLocDialog({})}><MapPin />{t("halls.addLocation")}</Button>
         <Button variant="primary" onClick={() => setAdding(true)}><Plus />{t("halls.addHalls")}</Button>
       </>} />
@@ -165,9 +198,11 @@ function HallsList() {
             {loading && <Skeleton className="m-2 h-8" />}
             {(locs.data ?? []).map((l) => (
               <LocItem key={l.id} active={loc === l.id} icon={<MapPin />} name={l.name} count={l.halls}
-                sub={l.needed ? `${l.filled}/${l.needed}` : undefined}
+                muted={!l.active}
                 onClick={() => setLoc(l.id)} onContext={(e) => locMenu(e, l)}
-                onMore={(e) => locMenu(e, l)} />
+                onMore={(e) => locMenu(e, l)}
+                toggle={<Switch size="sm" checked={l.active} onChange={(v) => toggleLocation(l, v)}
+                  ariaLabel={l.active ? t("halls.deactivate") : t("halls.activate")} />} />
             ))}
             {noLocCount > 0 && <LocItem active={loc === "none"} icon={<DoorOpen />} name={t("halls.noLocation")} count={noLocCount} onClick={() => setLoc("none")} muted />}
             <button onClick={() => setLocDialog({})} className="u-press mt-1 flex h-9 items-center gap-2 rounded-md px-2.5 text-[13px] text-accent hover:bg-accent-soft">
@@ -179,10 +214,16 @@ function HallsList() {
         {/* halls */}
         <div className="min-w-0">
           {currentLoc && (
-            <div className="mb-3 flex items-center gap-2">
+            <div className="mb-3 flex flex-wrap items-center gap-2">
               <h2 className="text-[15px] font-semibold">{currentLoc.name}</h2>
-              <Badge>{t("halls.seats", { n: currentLoc.seats })}</Badge>
-              <Badge tone="accent">{currentLoc.filled}/{currentLoc.needed} {t("halls.proctors")}</Badge>
+              {currentLoc.active ? <>
+                <Badge>{t("halls.seats", { n: currentLoc.seats })}</Badge>
+                <Badge tone="accent">{currentLoc.filled}/{currentLoc.needed} {t("halls.proctors")}</Badge>
+              </> : <Badge>{t("halls.inactive")}</Badge>}
+              <div className="ms-auto flex items-center gap-2">
+                <Switch checked={currentLoc.active} onChange={(v) => toggleLocation(currentLoc, v)} label={t("halls.inExam")} className="items-center" />
+                <Button size="sm" disabled={!currentLoc.active} onClick={() => setAuto([currentLoc.id])}><Shuffle />{t("halls.autoHere")}</Button>
+              </div>
             </div>
           )}
           {loading ? (
@@ -200,18 +241,23 @@ function HallsList() {
                 <div key={h.id} role="button" tabIndex={0} style={{ ["--i" as string]: i }}
                   onClick={() => navigate("halls", h.id)} onKeyDown={(e) => e.key === "Enter" && navigate("halls", h.id)}
                   onContextMenu={(e) => hallMenu(e, h)}
-                  className="u-rise u-lift group flex flex-col rounded-lg border border-border bg-surface text-start focus-visible:outline-2 focus-visible:outline-accent">
+                  className={cn("u-rise u-lift group flex flex-col rounded-lg border bg-surface text-start focus-visible:outline-2 focus-visible:outline-accent",
+                    h.live ? "border-border" : "border-dashed border-border-strong/80 bg-surface-2/60")}>
                   <div className="flex items-start gap-2 px-4 pt-4">
-                    <div className="min-w-0 flex-1">
+                    <div className={cn("min-w-0 flex-1", !h.live && "opacity-60")}>
                       <div className="truncate text-[15px] font-semibold">{h.name}</div>
                       <div className="truncate text-[12px] text-muted">{h.location_name || t("halls.noLocation")} · {floorLabel(t, h.floor)}</div>
                     </div>
+                    <span className="mt-0.5" title={!h.location_active ? t("halls.locationOff") : undefined} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                      <Switch size="sm" checked={h.active} onChange={(v) => toggleHalls([h], v)}
+                        ariaLabel={h.active ? t("halls.deactivate") : t("halls.activate")} />
+                    </span>
                     <button aria-label={t("more")} onClick={(e) => { e.stopPropagation(); hallMenu(e, h); }}
                       className="grid size-7 place-items-center rounded-md text-muted opacity-0 transition-opacity hover:bg-surface-2 group-hover:opacity-100 focus:opacity-100">
                       <MoreHorizontal className="size-4" />
                     </button>
                   </div>
-                  <div className="min-h-24 flex-1 px-4 py-4">
+                  <div className={cn("min-h-24 flex-1 px-4 py-4", !h.live && "opacity-40 grayscale")}>
                     {h.rows.length ? <SeatMap rows={h.rows} color={color} compact /> : (
                       <div className="grid h-full place-items-center rounded-md border border-dashed border-border-strong/70 py-6 text-[12px] text-muted">{t("halls.addRow")}</div>
                     )}
@@ -219,9 +265,13 @@ function HallsList() {
                   <div className="flex items-center gap-2 border-t border-border px-4 py-2.5 text-[12px] text-muted">
                     <span>{t("halls.rowsN", { n: h.rows.length })}</span>·
                     <span>{t("halls.seats", { n: h.seats })}</span>
-                    <span className={cn("ms-auto inline-flex items-center gap-1", h.proctors.length >= h.proctors_needed ? "text-success" : "text-warning")}>
-                      <UserCheck className="size-3.5" /><span dir="ltr" className="tabular">{h.proctors.length}/{h.proctors_needed}</span>
-                    </span>
+                    {h.live ? (
+                      <span className={cn("ms-auto inline-flex items-center gap-1", h.proctors.length >= h.proctors_needed ? "text-success" : "text-warning")}>
+                        <UserCheck className="size-3.5" /><span dir="ltr" className="tabular">{h.proctors.length}/{h.proctors_needed}</span>
+                      </span>
+                    ) : (
+                      <span className="ms-auto">{h.active ? t("halls.locationOff") : t("halls.inactive")}</span>
+                    )}
                     <Fwd className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
                   </div>
                 </div>
@@ -237,13 +287,15 @@ function HallsList() {
       <AddHallsDialog open={adding} onClose={() => setAdding(false)} locations={locs.data ?? []} defaultLoc={typeof loc === "number" ? loc : null} />
       <LocationDialog value={locDialog} onClose={() => setLocDialog(null)} onCreated={(l) => setLoc(l.id)} />
       <ApplyStructureDialog from={applyFrom} halls={all} onClose={() => setApplyFrom(null)} />
+      <AutoDialog open={auto !== undefined} initialLocations={auto ?? null} onClose={() => setAuto(undefined)}
+        onDone={(r) => toast.success(t("dist.autoDone", { n: r.filled }), { label: t("halls.openDistribution"), run: () => navigate("distribution") })} />
     </Page>
   );
 }
 
-function LocItem({ active, icon, name, count, sub, onClick, onContext, onMore, muted }: {
+function LocItem({ active, icon, name, count, sub, onClick, onContext, onMore, muted, toggle }: {
   active: boolean; icon: React.ReactNode; name: string; count: number; sub?: string; onClick: () => void;
-  onContext?: (e: React.MouseEvent) => void; onMore?: (e: React.MouseEvent) => void; muted?: boolean;
+  onContext?: (e: React.MouseEvent) => void; onMore?: (e: React.MouseEvent) => void; muted?: boolean; toggle?: React.ReactNode;
 }) {
   return (
     <div role="button" tabIndex={0} onClick={onClick} onContextMenu={onContext} onKeyDown={(e) => e.key === "Enter" && onClick()}
@@ -253,6 +305,7 @@ function LocItem({ active, icon, name, count, sub, onClick, onContext, onMore, m
       <span className="min-w-0 flex-1 truncate">{name}</span>
       {sub && <span dir="ltr" className="tabular text-[11px] text-muted">{sub}</span>}
       <span className="tabular grid h-5 min-w-5 place-items-center rounded-full bg-surface-2 px-1.5 text-[11px] text-muted">{count}</span>
+      {toggle && <span className="grid place-items-center" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>{toggle}</span>}
       {onMore && (
         <button aria-label="…" onClick={(e) => { e.stopPropagation(); onMore(e); }} className="-me-1 grid size-6 place-items-center rounded text-muted opacity-0 hover:bg-surface group-hover:opacity-100">
           <MoreHorizontal className="size-3.5" />

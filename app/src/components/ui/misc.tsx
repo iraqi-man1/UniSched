@@ -57,7 +57,7 @@ export function Celebrate({ open, onClose, title, stats }: { open: boolean; onCl
       <div className="u-dialog grid justify-items-center gap-4 rounded-2xl border border-border bg-surface px-12 py-9 shadow-2xl">
         <div className="relative grid size-20 place-items-center">
           <span className="u-burst absolute inset-0 rounded-full border-4 border-accent" />
-          <span className="u-pop grid size-20 place-items-center rounded-full bg-accent text-accent-fg">
+          <span className="u-pop grid size-20 place-items-center rounded-full bg-brand text-brand-fg">
             <svg viewBox="0 0 24 24" className="size-10"><path className="u-draw" d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </span>
         </div>

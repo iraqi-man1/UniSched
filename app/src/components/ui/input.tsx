@@ -24,7 +24,7 @@ export function Field({
   const auto = useId();
   const id = htmlFor ?? auto;
   return (
-    <div className={cn("grid gap-1.5", className)}>
+    <div className={cn("grid content-start gap-1.5", className)}>
       {label && (
         <div className="flex items-center justify-between gap-2">
           <label htmlFor={id} className="text-[13px] font-medium text-fg">{label}</label>
