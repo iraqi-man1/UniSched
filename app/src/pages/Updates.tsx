@@ -55,7 +55,6 @@ export default function UpdatesPage() {
         <div className="grid content-start gap-4">
           <Card className="u-rise p-6">
             <div className="flex flex-wrap items-center gap-5">
-              <img src="/icon.svg" alt="" className="size-16" />
               <div className="min-w-0 flex-1">
                 <div className="text-[12px] text-muted">{t("upd.current")}</div>
                 <div dir="ltr" className="text-start font-kufi text-2xl font-bold">v{VERSION}</div>

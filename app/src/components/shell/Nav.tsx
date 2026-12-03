@@ -121,7 +121,6 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
       {/* window controls always sit on the right edge, as in Windows: in Arabic that is the start of the bar */}
       {dir === "rtl" && <WindowControls className="me-3 h-14" />}
       <div {...dragProps} className="flex shrink-0 items-center gap-2.5 pe-4">
-        <img src="/icon.svg" alt="" className="pointer-events-none size-7" />
         <span className="pointer-events-none font-kufi text-[18px] font-bold text-sidebar-strong">UniSched</span>
       </div>
       <div ref={wrap} {...dragProps} className="relative flex h-full min-w-0 flex-1 items-center overflow-hidden">
@@ -228,17 +227,12 @@ export function SideBar({ page, badges, version, updateAvailable, onSearch, onFo
         [side === "start" ? "borderInlineEnd" : "borderInlineStart"]: "1px solid var(--sidebar-line)",
         viewTransitionName: vt ? `nav-${side}` : undefined } as React.CSSProperties}
     >
-      <div className={cn("px-4 pt-5 pb-4", icons && "px-0 text-center")}>
-        {icons ? <img src="/icon.svg" alt="UniSched" className="mx-auto size-8" /> : (
-          <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="" className="size-8" />
-            <div className="min-w-0">
-              <div className="font-kufi text-[19px] font-bold leading-tight text-sidebar-strong">UniSched</div>
-              <div className="truncate text-[11px] text-sidebar-muted">{t("tagline")}</div>
-            </div>
-          </div>
-        )}
-      </div>
+      {icons ? <div className="h-4" /> : (
+        <div className="px-4 pt-5 pb-4">
+          <div className="font-kufi text-[19px] font-bold leading-tight text-sidebar-strong">UniSched</div>
+          <div className="truncate text-[11px] text-sidebar-muted">{t("tagline")}</div>
+        </div>
+      )}
       <div className={cn("px-3 pb-3", icons && "px-2")}>
         <button onClick={onSearch} title={icons ? t("searchShort") : undefined}
           className={cn("u-press flex h-9 w-full items-center gap-2 rounded-md border border-sidebar-line px-2.5 text-[13px] text-sidebar-muted hover:bg-sidebar-hover", icons && "justify-center px-0")}>

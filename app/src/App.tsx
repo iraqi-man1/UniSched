@@ -4,7 +4,6 @@ import { useRoute, type PageId } from "./lib/router";
 import { usePrefs, withTransition } from "./lib/prefs";
 import { useI18n } from "./lib/i18n";
 import { api, onEngineState } from "./lib/engine";
-import { isTauri } from "./lib/utils";
 import { useDataChanged } from "./lib/useAsync";
 import { useAutoUpdateCheck, useUpdateInfo } from "./lib/updates";
 import { AutoHide, SideBar, TopBar } from "./components/shell/Nav";
@@ -86,28 +85,6 @@ export default function App() {
 
   const zoomTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const flashZoom = (z: number) => { setZoomPill(z); clearTimeout(zoomTimer.current); zoomTimer.current = setTimeout(() => setZoomPill(null), 1100); };
-
-  // closing: shrink, blur and fade, "your work is saved", then destroy
-  useEffect(() => {
-    if (!isTauri()) return;
-    let un: (() => void) | undefined;
-    (async () => {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const w = getCurrentWindow();
-      un = await w.onCloseRequested(async (e) => {
-        e.preventDefault();
-        const reduce = document.documentElement.dataset.motion === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
-        document.documentElement.classList.add("closing");
-        const o = document.createElement("div");
-        o.style.cssText = "position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#161b24;opacity:0;transition:opacity 400ms";
-        o.innerHTML = `<div style="display:grid;justify-items:center;gap:16px"><img src="/icon.svg" style="width:96px;height:96px;filter:drop-shadow(0 12px 24px rgba(0,0,0,.5))"/><div style="font:600 15px 'Noto Kufi Arabic',sans-serif;color:#fff">${t("closingSaved")}</div></div>`;
-        document.body.appendChild(o);
-        requestAnimationFrame(() => (o.style.opacity = "1"));
-        setTimeout(() => w.destroy(), reduce ? 150 : 700);
-      });
-    })();
-    return () => un?.();
-  }, [t]);
 
   const Current = pages[route.page];
   const content = down ? <EngineError detail={down.detail} onBack={() => setDown(null)} /> : (

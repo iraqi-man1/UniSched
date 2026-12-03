@@ -134,7 +134,6 @@ export default function SettingsPage() {
         <Card className="u-rise xl:col-span-2">
           <CardHeader icon={<Info />} title={t("set.about")} />
           <div className="flex flex-wrap items-center gap-5 p-5">
-            <img src="/icon.svg" alt="" className="size-16" />
             <div className="grid gap-0.5">
               <span className="font-kufi text-lg font-bold">UniSched</span>
               <span className="text-[13px] text-muted">{t("tagline")} · <span dir="ltr">{t("set.version", { v: VERSION })}</span></span>

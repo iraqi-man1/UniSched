@@ -39,8 +39,7 @@ export function SlimTitleBar({ version }: { version: string }) {
   if (!isTauri()) return null;
   return (
     <div {...dragProps} dir="ltr" className="select-none-chrome flex h-8 shrink-0 items-center bg-sidebar ps-3 text-sidebar-fg">
-      <img src="/icon.svg" alt="" className="pointer-events-none size-4" />
-      <span className="pointer-events-none ms-2 font-kufi text-[12.5px] font-bold text-sidebar-strong">UniSched</span>
+      <span className="pointer-events-none font-kufi text-[12.5px] font-bold text-sidebar-strong">UniSched</span>
       <span className="pointer-events-none ms-2 text-[11px] text-sidebar-muted">v{version}</span>
       <div {...dragProps} className="h-full flex-1" />
       <WindowControls />
