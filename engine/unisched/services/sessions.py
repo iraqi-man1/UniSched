@@ -31,6 +31,16 @@ LIVE = f"{ON} AND {IN_SESSION}"
 ORDER = "se.day = '', se.day, CASE se.period WHEN 'morning' THEN 0 ELSE 1 END, se.start_time = '', se.start_time, se.id"
 
 
+def time12(t: str, lang: str = "ar") -> str:
+    """ "13:05" -> "1:05 م" (or "1:05 PM") """
+    if not t:
+        return ""
+    h, m = (int(x) for x in t.split(":"))
+    pm = h >= 12
+    suffix = ("م" if pm else "ص") if lang != "en" else ("PM" if pm else "AM")
+    return f"{h % 12 or 12}:{m:02d} {suffix}"
+
+
 # ---- current session -------------------------------------------------------------
 def current_id(ctx) -> int:
     raw = ctx.db.scalar("SELECT value FROM kv WHERE key = 'current_session'")
@@ -436,7 +446,8 @@ def export_stats(ctx, exam_id: int | None = None, path: str | None = None, lang:
         ws.append([i, p["name"], roles.get(p["role"], p["role"]), p["specialty"], p["duties"], p["heads"],
                    p["absences"], p["substitutions"],
                    "، ".join(f"{s['day']} {per.get(s['period'], '')}"
-                            f"{' ' + s['start_time'] + '-' + s['end_time'] if s['start_time'] else ''} ({s['hall']})"
+                            f"{' ' + time12(s['start_time'], lang) + ' – ' + time12(s['end_time'], lang) if s['start_time'] else ''}"
+                            f" ({s['hall']})"
                             for s in p["sessions"])])
     for col, w in zip("ABCDEFGHI", (6, 30, 14, 22, 11, 11, 9, 9, 70)):
         ws.column_dimensions[col].width = w

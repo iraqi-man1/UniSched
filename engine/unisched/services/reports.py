@@ -237,8 +237,9 @@ def session_text(ctx, lab: dict) -> str:
     se = sessions_svc.state(ctx)["session"]
     parts = [lab[se["period"]]]
     if se.get("start_time"):
+        lang = "en" if lab is L.get("en") else "ar"
         parts[0] += " " + (lab["hours"] if se.get("end_time") else lab["hours_from"]).format(
-            a=se["start_time"], b=se.get("end_time"))
+            a=sessions_svc.time12(se["start_time"], lang), b=sessions_svc.time12(se.get("end_time", ""), lang))
     if se["day"]:
         try:
             wd = lab["weekdays"][datetime.strptime(se["day"], "%Y-%m-%d").weekday()]

@@ -5,7 +5,7 @@ import { errorText, useI18n } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import { addDays, dayLabel, dayShort, hoursText, isEvening, periodKey, shiftHours, today, weekday } from "../lib/dates";
+import { addDays, dayLabel, dayShort, from12, hoursText, isEvening, periodKey, shiftHours, suggestHours, to12, today, weekday } from "../lib/dates";
 import type { Assignment, Hall, Period, Session } from "../lib/types";
 import { HallPicker } from "./HallPicker";
 import { Card } from "./ui/card";
@@ -25,7 +25,7 @@ export function useSessionLabel() {
   const { t, lang } = useI18n();
   return (s: Pick<Session, "day" | "period"> & Partial<Pick<Session, "start_time" | "end_time">>, long = false) =>
     [s.day ? (long ? dayLabel(s.day, lang) : `${weekday(s.day, lang)} ${dayShort(s.day)}`) : t("ses.noDay"), t(periodKey(s.period)),
-      hoursText(s)].filter(Boolean).join(" · ");
+      hoursText(s, lang)].filter(Boolean).join(" · ");
 }
 
 /** The exam's sessions as chips: the current one is highlighted, a click opens another. */
@@ -74,7 +74,7 @@ export function SessionBar({ className }: { className?: string }) {
             <span className="grid leading-tight">
               <span className={cn("text-[13px]", x.current ? "font-semibold" : "font-medium")}>{x.day ? `${weekday(x.day, lang)} ${dayShort(x.day)}` : t("ses.noDay")}</span>
               <span className="text-[11px] text-muted">
-                {x.start_time ? <span dir="ltr" className="tabular">{hoursText(x)}</span> : t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{x.needed}</span>
+                {x.start_time ? <span className="tabular">{hoursText(x, lang)}</span> : t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{x.needed}</span>
               </span>
             </span>
           </button>
@@ -95,9 +95,11 @@ export function SessionBar({ className }: { className?: string }) {
 export function SessionDialog({ open, edit, copy, current, onClose }: {
   open: boolean; edit?: Session; copy?: Session; current?: Session; onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const toast = useToast();
   const [day, setDay] = useState(today());
+  const [list, setList] = useState<Session[]>([]);
+  const [touched, setTouched] = useState(false); // hours or time of day picked by hand: keep them
   const [period, setPeriod] = useState<Period>("morning");
   const [note, setNote] = useState("");
   const [start, setStart] = useState("");
@@ -112,21 +114,25 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
 
   useEffect(() => {
     if (!open) return;
+    setTouched(!!edit);
     if (edit) { setDay(edit.day || today()); setPeriod(edit.period); setNote(edit.note); setStart(edit.start_time); setEnd(edit.end_time); setHallIds(edit.hall_ids); return; }
     setHallIds(copy ? copy.hall_ids : []);
-    const base = from;
-    if (base?.day && base.end_time) {
-      // with hours: the next session the same day, right after this one and as long
-      const s0 = base.end_time, e0 = shiftHours(base.start_time, base.end_time, s0);
-      setDay(base.day); setStart(s0); setEnd(e0 > s0 ? e0 : ""); setPeriod(isEvening(s0) ? "evening" : base.period);
-    } else {
-      // the next session after the current one: its evening, or the next morning
-      if (base?.day && base.period === "morning") { setDay(base.day); setPeriod("evening"); }
-      else { setDay(base?.day ? addDays(base.day, 1) : today()); setPeriod("morning"); }
-      setStart(""); setEnd("");
-    }
     setNote(""); setCopyIt(!!copy);
-  }, [open, edit, copy, from]);
+    // the next session: after the last one of that day (not after the one that happens to be open)
+    api.sessions.state().then((st) => {
+      setList(st.sessions);
+      const d0 = from?.day || today();
+      const s0 = suggestHours(d0, st.sessions);
+      const d = s0.full ? addDays(d0, 1) : d0;
+      apply(d, s0.full ? suggestHours(d, st.sessions) : s0);
+    }).catch(() => {});
+  }, [open, edit, copy, from]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function apply(d: string, s: ReturnType<typeof suggestHours>) { setDay(d); setStart(s.start); setEnd(s.end); setPeriod(s.period); }
+  const changeDay = (d: string) => {
+    if (edit || touched) { setDay(d); return; }
+    apply(d, suggestHours(d, list));
+  };
 
   const save = async () => {
     setBusy(true);
@@ -145,23 +151,26 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
     <Dialog open={open} onClose={onClose} title={edit ? t("ses.edit") : t("ses.add")} description={edit ? undefined : t("ses.addBody")}
       footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={noneOf(halls, hallIds)} onClick={save}>{edit ? t("save") : <><Plus />{t("ses.add")}</>}</Button></>}>
       <div className="grid gap-4">
-        <Field label={t("ses.day")}><DateField value={day} onChange={setDay} /></Field>
+        <Field label={t("ses.day")}><DateField value={day} onChange={changeDay} /></Field>
         <Field label={t("ses.period")}>
-          <Segmented<Period> className="w-full [&>button]:flex-1 [&>button]:justify-center" value={period} onChange={setPeriod} options={[
+          <Segmented<Period> className="w-full [&>button]:flex-1 [&>button]:justify-center" value={period} onChange={(v) => { setPeriod(v); setTouched(true); }} options={[
             { value: "morning", label: t("ses.morning"), icon: <Sun /> }, { value: "evening", label: t("ses.evening"), icon: <Moon /> },
           ]} />
         </Field>
         <Field label={<>{t("ses.hours")} <span className="font-normal text-muted">({t("optional")})</span></>} hint={t("ses.hoursHint")}>
-          <div className="flex items-center gap-2" dir="ltr">
-            <TimeInput label={t("ses.from")} value={start} onChange={(v) => {
+          <div className="flex flex-wrap items-center gap-2">
+            <TimeInput label={t("ses.from")} value={start} lang={lang} onChange={(v) => {
+              setTouched(true);
               setStart(v);
               if (v) setPeriod(isEvening(v) ? "evening" : "morning");
               if (v && start && end) { const e = shiftHours(start, end, v); if (e > v) setEnd(e); }
+              else if (v && !end) { const e = shiftHours("00:00", "02:00", v); if (e > v) setEnd(e); } // two hours by default
             }} />
             <span className="text-muted">–</span>
-            <TimeInput label={t("ses.to")} value={end} disabled={!start} onChange={setEnd} />
-            {start && <Button size="iconSm" variant="ghost" aria-label={t("ses.clearHours")} title={t("ses.clearHours")} onClick={() => { setStart(""); setEnd(""); }}><X /></Button>}
+            <TimeInput label={t("ses.to")} value={end} lang={lang} disabled={!start} onChange={(v) => { setTouched(true); setEnd(v); }} />
+            {start && <Button size="iconSm" variant="ghost" aria-label={t("ses.clearHours")} title={t("ses.clearHours")} onClick={() => { setTouched(true); setStart(""); setEnd(""); }}><X /></Button>}
           </div>
+          {start && end && end <= start && <p className="mt-1 text-[12px] text-danger">{t("err.bad_time")}</p>}
         </Field>
         <Field label={t("ses.halls")} hint={noneOf(halls, hallIds) ? <span className="text-danger">{t("ses.pickSome")}</span> : t("ses.hallsHint")}>
           <HallPicker halls={halls} value={hallIds} onChange={setHallIds} />
@@ -179,13 +188,47 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
   );
 }
 
-function TimeInput({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+/** A 12-hour time: hour and minutes typed as "8:30", and ص/م (AM/PM). The value stays "HH:MM". */
+function TimeInput({ label, value, onChange, disabled, lang }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; lang: string }) {
+  const shown = (v: string) => { if (!v) return ""; const { h, m } = to12(v); return `${h}:${String(m).padStart(2, "0")}`; };
+  const [text, setText] = useState(shown(value));
+  const [pm, setPm] = useState(value ? to12(value).pm : false);
+  useEffect(() => { setText(shown(value)); if (value) setPm(to12(value).pm); }, [value]);
+  const parse = (raw: string, isPm: boolean) => {
+    const m = raw.trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[.٫،]/g, ":").match(/^(\d{1,2})(?::(\d{1,2}))?$/);
+    if (!m) return null;
+    const h = Number(m[1]), mm = Number(m[2] ?? 0);
+    if (h < 1 || h > 12 || mm > 59) return null;
+    return from12(h, mm, isPm);
+  };
+  const type = (raw: string) => {
+    setText(raw);
+    if (!raw.trim()) { onChange(""); return; }
+    // a first time typed: 7–11 is the morning, 12–6 the afternoon
+    let p = pm;
+    if (!value) { const h = Number(raw.split(/[:.]/)[0]); if (h) { p = h === 12 || h <= 6; setPm(p); } }
+    const v = parse(raw, p);
+    if (v) onChange(v);
+  };
+  const flip = (p: boolean) => { setPm(p); const v = parse(text, p); if (v) onChange(v); };
+  const bad = !!text.trim() && !parse(text, pm);
+  const am = lang === "ar" ? "ص" : "AM", pmL = lang === "ar" ? "م" : "PM";
   return (
-    <label className={cn("flex flex-1 items-center gap-2 rounded-md border border-border bg-surface px-3 focus-within:border-brand", disabled && "opacity-50")}>
+    <div className={cn("flex h-9 min-w-[11.5rem] flex-1 items-center gap-2 rounded-md border bg-surface ps-3 pe-1 focus-within:border-brand",
+      bad ? "border-danger" : "border-border", disabled && "pointer-events-none opacity-50")}>
       <span className="text-[12px] text-muted">{label}</span>
-      <input type="time" step={300} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
-        className="tabular h-9 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none" />
-    </label>
+      <input dir="ltr" inputMode="numeric" value={text} disabled={disabled} placeholder="8:30" aria-label={label}
+        onChange={(e) => type(e.target.value)} onBlur={() => !bad && setText(shown(value))}
+        className="tabular h-full w-14 min-w-0 flex-1 bg-transparent text-center text-[14px] outline-none placeholder:text-muted/50" />
+      <span className="flex shrink-0 rounded bg-surface-2 p-0.5 text-[12px]">
+        {[false, true].map((p) => (
+          <button key={String(p)} type="button" disabled={disabled} onClick={() => flip(p)} aria-pressed={pm === p}
+            className={cn("rounded px-2 py-0.5 transition-colors", pm === p ? "bg-surface font-semibold shadow-sm" : "text-muted hover:text-fg")}>
+            {p ? pmL : am}
+          </button>
+        ))}
+      </span>
+    </div>
   );
 }
 
