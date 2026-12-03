@@ -2,7 +2,7 @@ import { isTauri } from "./utils";
 import type {
   DistRules, Absence, ExamInfo, Period, SessionState, Stats,
   Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
-  ReportSettings, Role, SearchHit, Staff, UpdateInfo, ProctorRule, ProctorTier,
+  ReportSettings, Role, SearchHit, Staff, UpdateInfo, ProctorRule, ProctorTier, Cohort, Plan, PlanInput, SeatingRules,
 } from "./types";
 
 export class EngineError extends Error {
@@ -97,7 +97,7 @@ export const api = {
     reorder: (ids: number[]) => call("halls.reorder", { ids }),
     delete: (ids: number[]) => call<{ deleted: number; snapshot: unknown[] }>("halls.delete", { ids }),
     restore: (snapshot: unknown[]) => call("halls.restore", { snapshot }),
-    suggestions: () => call<{ subject: string[]; specialty: string[] }>("halls.suggestions"),
+    suggestions: () => call<{ subject: string[]; specialty: string[]; stage: string[] }>("halls.suggestions"),
     setActive: (ids: number[], active: boolean) =>
       call<{ updated: number; freed: number; previous: Assignment[] }>("halls.setActive", { ids, active }),
     proctorRule: () => call<ProctorRule>("halls.proctorRule"),
@@ -106,6 +106,20 @@ export const api = {
     /** sectors in row order; their rows add up to the hall's rows */
     split: (id: number, sectors: { name: string; rows: number }[]) => call<{ ids: number[]; halls: Hall[] }>("halls.split", { id, sectors }),
     merge: (id: number) => call<{ hall: Hall; removed: number; freed: number }>("halls.merge", { id }),
+    /** the open session seats this hall like the hall itself again */
+    resetSeating: (id: number) => call<Hall>("halls.resetSeating", { id }),
+  },
+  students: {
+    list: () => call<Cohort[]>("students.list"),
+    save: (items: Cohort[]) => call<Cohort[]>("students.save", { items }),
+  },
+  planner: {
+    preview: (p: PlanInput) => call<Plan>("planner.preview", { ...p }),
+    apply: (p: PlanInput & { day: string }) => call<SessionState & { planned: number[]; created: number; reused: number; unplaced: number }>("planner.apply", { ...p }),
+  },
+  seating: {
+    rules: () => call<SeatingRules>("seating.rules"),
+    setRules: (data: Partial<SeatingRules>) => call<SeatingRules>("seating.setRules", { data }),
   },
   dist: {
     summary: () => call<DistSummary>("dist.summary"),

@@ -30,3 +30,10 @@ export function fmtBytes(n: number) {
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** Show a floating menu in the browser's top layer, so an open dialog cannot cover it. */
+export function onTop(el: HTMLElement | null) {
+  if (!el || !("showPopover" in el)) return;
+  if (!el.hasAttribute("popover")) el.setAttribute("popover", "manual");
+  if (!el.matches(":popover-open")) el.showPopover();
+}

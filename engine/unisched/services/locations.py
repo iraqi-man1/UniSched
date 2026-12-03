@@ -1,6 +1,7 @@
 """Places that hold halls: a building, a floor, "above the club"…"""
 from __future__ import annotations
 
+from . import sessions
 from .errors import ServiceError
 
 
@@ -13,12 +14,12 @@ def _clean_name(name) -> str:
 
 def list_(ctx) -> list[dict]:
     rows = ctx.db.all(
-        """SELECT l.*,
+        f"""SELECT l.*,
                   (SELECT COUNT(*) FROM halls h WHERE h.location_id = l.id) AS halls,
                   (SELECT COUNT(*) FROM halls h WHERE h.location_id = l.id AND h.active = 1) AS active_halls,
                   (SELECT COALESCE(SUM(h.proctors_needed),0) FROM halls h WHERE h.location_id = l.id AND h.active = 1) AS needed,
                   (SELECT COUNT(*) FROM assignments a JOIN halls h ON h.id = a.hall_id WHERE h.location_id = l.id) AS filled,
-                  (SELECT COALESCE(SUM(r.seats),0) FROM hall_rows r JOIN halls h ON h.id = r.hall_id WHERE h.location_id = l.id) AS seats
+                  (SELECT COALESCE(SUM(r.seats),0) FROM {sessions.ROWS} r JOIN halls h ON h.id = r.hall_id WHERE h.location_id = l.id) AS seats
            FROM locations l ORDER BY l.position, l.id""")
     for r in rows:
         r["active"] = bool(r["active"])

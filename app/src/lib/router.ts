@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-export type PageId = "dashboard" | "staff" | "halls" | "exams" | "distribution" | "reports" | "stats" | "settings" | "updates";
-export const PAGES: PageId[] = ["dashboard", "staff", "halls", "exams", "distribution", "reports", "stats", "settings", "updates"];
+export type PageId = "dashboard" | "staff" | "halls" | "students" | "exams" | "distribution" | "reports" | "stats" | "settings" | "updates";
+export const PAGES: PageId[] = ["dashboard", "staff", "halls", "students", "exams", "distribution", "reports", "stats", "settings", "updates"];
 
 export interface Route { page: PageId; id?: string }
 

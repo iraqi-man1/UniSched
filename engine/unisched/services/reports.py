@@ -213,9 +213,14 @@ def set_logo(ctx, slot: str, data: str | None) -> dict:
 # ---------------------------------------------------------------- data model
 
 
+SEAT_COLORS = ("#cfe3f7", "#f9dcc4", "#d4edd0", "#eadcf5", "#f7e7a8", "#f5d0d8", "#cdeee9", "#e3e3e3")
+
+
 def _row_text(r: dict, lab: dict) -> str:
     if r["kind"] == "empty":
         return lab["empty_row"]
+    if r.get("stage") and r["kind"] in ("subject", "specialty"):
+        return f"{r['label']} — {r['stage']}"
     return r["label"] or lab["none"]
 
 
@@ -601,10 +606,31 @@ def render_pdf(ctx, model: dict) -> bytes:
             story.append(ft)
             story.append(Spacer(1, 3 * mm))
             rows = []
-            max_seats = max([r["seats"] for r in h["rows"]] or [1]) or 1
+            # a hall seated seat by seat: every seat shows the number of its group, explained under the plan
+            legend: list[dict] = []
+            for r in h["rows"]:
+                for g in r.get("seq") or []:
+                    if g and g not in legend:
+                        legend.append(g)
+            max_seats = max([len(r["seq"]) if r.get("seq") else r["seats"] for r in h["rows"]] or [1]) or 1
             for i, r in enumerate(h["rows"], 1):
                 label = _row_text(r, lab)
                 seat_w = min(9 * mm, (width * 0.62) / max_seats)
+                if r.get("seq") and legend:
+                    cells_ = [str(legend.index(g) + 1) if g else "" for g in r["seq"]]
+                    seats = Table([cells_], colWidths=[seat_w] * len(cells_), rowHeights=[6 * mm])
+                    style = [("BOX", (0, 0), (-1, -1), 0.5, colors.white), ("INNERGRID", (0, 0), (-1, -1), 2, colors.white),
+                             ("ALIGN", (0, 0), (-1, -1), "CENTER"), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                             ("FONTSIZE", (0, 0), (-1, -1), 8)]
+                    for k, g in enumerate(r["seq"]):
+                        style.append(("BACKGROUND", (k, 0), (k, 0),
+                                      colors.HexColor(SEAT_COLORS[legend.index(g) % len(SEAT_COLORS)]) if g
+                                      else colors.HexColor("#eef0f3")))
+                    seats.setStyle(TableStyle(style))
+                    cells = [_P(f"{lab['row']}{i}", st("rn", bold=True, align=TA_CENTER), 30),
+                             _P(label, st("rl", bold=True), width * 0.28), seats, _P(str(r["seats"]), cell_c, 30)]
+                    rows.append(order(cells))
+                    continue
                 seats = Table([[""] * max(1, r["seats"])], colWidths=[seat_w] * max(1, r["seats"]), rowHeights=[6 * mm])
                 seats.setStyle(TableStyle([
                     ("BOX", (0, 0), (-1, -1), 0.5, colors.white),
@@ -622,6 +648,11 @@ def render_pdf(ctx, model: dict) -> bytes:
                                         ("LINEBELOW", (0, 0), (-1, -2), 0.4, colors.HexColor("#dfe2e7")),
                                         ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
                 story.append(rt)
+            if legend:
+                story.append(Spacer(1, 2 * mm))
+                story.append(_P("   ·   ".join(f"{k} = {' — '.join(x for x in (g['specialty'], g['stage']) if x)}"
+                                               for k, g in enumerate(legend, 1)),
+                                st("lg", align=TA_CENTER, color=colors.HexColor("#5d6573")), width))
             story.append(Spacer(1, 6 * mm))
             prows = [[_P(lab["proctor"], head, width * .2), _P(lab["name"], head, width * .5), _P(lab["sign"], head, width * .2)]]
             for i, p in enumerate(h["proctors"] or [], 1):

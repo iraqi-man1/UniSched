@@ -72,7 +72,7 @@ def reset_all(ctx) -> dict:
     """Delete every staff member, hall, location and duty (settings stay)."""
     before = backup(ctx, str(Path(ctx.data_dir) / "backups" / f"before-reset-{datetime.now():%Y%m%d-%H%M%S}.unisched"))
     with ctx.db.tx() as db:
-        for t in ("absences", "session_assignments", "assignments", "hall_rows", "halls", "locations", "staff"):
+        for t in ("absences", "session_assignments", "assignments", "session_rows", "hall_rows", "halls", "locations", "staff"):
             db.conn.execute(f"DELETE FROM {t}")
     ctx.db.log("data.reset")
     return {"ok": True, "safety_copy": before["path"]}

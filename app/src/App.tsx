@@ -20,6 +20,7 @@ const pages: Record<PageId, React.LazyExoticComponent<React.ComponentType<{ id?:
   dashboard: Dashboard,
   staff: lazy(() => import("./pages/Staff")),
   halls: lazy(() => import("./pages/Halls")),
+  students: lazy(() => import("./pages/Students")),
   exams: lazy(() => import("./pages/Exams")),
   distribution: lazy(() => import("./pages/Distribution")),
   stats: lazy(() => import("./pages/Stats")),

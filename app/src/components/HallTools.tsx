@@ -131,7 +131,10 @@ const LETTERS = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح"];
 const SECTOR_HUES = ["#2e7d57", "#2b5fb3", "#c25e10", "#8a4fb8", "#b8326b", "#0f8a8a", "#8a6d12", "#4a5363"];
 
 /** Even split of `rows` rows into `n` sectors, front to back. */
-const evenly = (rows: number, n: number) => Array.from({ length: n }, (_, i) => Math.floor(rows / n) + (i < rows % n ? 1 : 0));
+export const evenly = (rows: number, n: number) => Array.from({ length: n }, (_, i) => Math.floor(rows / n) + (i < rows % n ? 1 : 0));
+
+/** "القطاع أ", "القطاع ب"… */
+export const sectorName = (i: number, lang: string, word: string) => `${word} ${lang === "ar" ? LETTERS[i] : String.fromCharCode(65 + i)}`;
 
 export function SplitDialog({ hall, rule, onClose, onDone }: { hall: Hall | null; rule: ProctorRule | null; onClose: () => void; onDone?: (ids: number[]) => void }) {
   const { t, lang } = useI18n();
@@ -142,7 +145,7 @@ export function SplitDialog({ hall, rule, onClose, onDone }: { hall: Hall | null
   const [busy, setBusy] = useState(false);
   const total = hall?.rows.length ?? 0;
   const max = Math.min(6, Math.max(2, total));
-  const label = (i: number) => (lang === "ar" ? `${t("sector.word")} ${LETTERS[i]}` : `${t("sector.word")} ${String.fromCharCode(65 + i)}`);
+  const label = (i: number) => sectorName(i, lang, t("sector.word"));
 
   const reset = (n: number) => { setCount(n); setNames(Array.from({ length: n }, (_, i) => label(i))); setRows(evenly(total, n)); };
   useEffect(() => { if (hall) reset(Math.min(2, max)); }, [hall]); // eslint-disable-line react-hooks/exhaustive-deps

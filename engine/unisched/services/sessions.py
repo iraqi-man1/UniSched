@@ -28,6 +28,17 @@ _CUR = "(SELECT CAST(value AS INTEGER) FROM kv WHERE key = 'current_session')"
 IN_SESSION = f"""(NOT EXISTS (SELECT 1 FROM session_halls sh WHERE sh.session_id = {_CUR})
           OR EXISTS (SELECT 1 FROM session_halls sh WHERE sh.session_id = {_CUR} AND sh.hall_id = h.id))"""
 LIVE = f"{ON} AND {IN_SESSION}"
+# the rows of every hall as the open session seats them: its own seating of a hall, or the hall's
+ROWS = f"""(SELECT hall_id, idx, kind, label, seats, stage, seq FROM session_rows WHERE session_id = {_CUR}
+          UNION ALL
+          SELECT hall_id, idx, kind, label, seats, stage, '' AS seq FROM hall_rows hr WHERE NOT EXISTS
+            (SELECT 1 FROM session_rows sr WHERE sr.session_id = {_CUR} AND sr.hall_id = hr.hall_id))"""
+
+
+def has_own_rows(ctx, hall_id: int) -> bool:
+    """Does the open session seat this hall its own way?"""
+    return bool(ctx.db.scalar("SELECT 1 FROM session_rows WHERE session_id = ? AND hall_id = ? LIMIT 1",
+                              (current_id(ctx), hall_id)))
 ORDER = "se.day = '', se.day, CASE se.period WHEN 'morning' THEN 0 ELSE 1 END, se.start_time = '', se.start_time, se.id"
 
 
@@ -202,6 +213,10 @@ def create(ctx, day: str = "", period: str = "morning", note: str = "", exam_id:
         sid = db.conn.execute("INSERT INTO sessions (exam_id, day, period, note, start_time, end_time) "
                               "VALUES (?,?,?,?,?,?)",
                               (eid, day or "", period, str(note)[:200], start_time, end_time)).lastrowid
+        if copy_from:
+            db.conn.execute("""INSERT INTO session_rows (session_id, hall_id, idx, kind, label, seats, stage, seq)
+                               SELECT ?, hall_id, idx, kind, label, seats, stage, seq FROM session_rows WHERE session_id = ?""",
+                            (sid, int(copy_from)))
         if hall_ids is not None:
             _set_halls(db.conn, sid, hall_ids)
         elif copy_from:
@@ -299,6 +314,9 @@ def exam_create(ctx, name: str, copy_from: int | None = None, copy_assignments: 
                 first = first or sid
                 db.conn.execute("INSERT INTO session_halls (session_id, hall_id) SELECT ?, hall_id FROM session_halls "
                                 "WHERE session_id = ?", (sid, se["id"]))
+                db.conn.execute("""INSERT INTO session_rows (session_id, hall_id, idx, kind, label, seats, stage, seq)
+                                   SELECT ?, hall_id, idx, kind, label, seats, stage, seq FROM session_rows WHERE session_id = ?""",
+                                (sid, se["id"]))
                 if copy_assignments:
                     db.conn.execute("""INSERT INTO session_assignments (session_id, hall_id, staff_id, slot, head)
                                        SELECT ?, hall_id, staff_id, slot, head FROM session_assignments

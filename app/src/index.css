@@ -268,3 +268,6 @@ dialog.u-dlg::backdrop { background: rgb(0 0 0 / .4); backdrop-filter: blur(2px)
 
 :root { --dirx: 1; }
 [dir="rtl"] { --dirx: -1; }
+
+/* floating menus shown in the top layer (above dialogs): drop the browser's popover box */
+[popover].u-menu { inset: auto; margin: 0; color: var(--fg); overflow: auto; }

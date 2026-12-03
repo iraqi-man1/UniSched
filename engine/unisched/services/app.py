@@ -24,7 +24,7 @@ def dashboard(ctx) -> dict:
         "roles": {k: roles.get(k, 0) for k in ("head", "rapporteur", "employee", "teacher")},
         "halls": len(halls),
         "locations": db.scalar("SELECT COUNT(*) FROM locations") or 0,
-        "seats": db.scalar(f"SELECT COALESCE(SUM(r.seats),0) FROM hall_rows r JOIN halls h ON h.id = r.hall_id WHERE {distribution.LIVE}") or 0,
+        "seats": db.scalar(f"SELECT COALESCE(SUM(r.seats),0) FROM {distribution.sessions.ROWS} r JOIN halls h ON h.id = r.hall_id WHERE {distribution.LIVE}") or 0,
         "distribution": s,
         "hall_fill": halls[:60],
         "recent": db.all("SELECT at, action, detail FROM activity ORDER BY id DESC LIMIT 8"),

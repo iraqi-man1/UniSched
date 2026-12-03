@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, Copy, CopyPlus, DoorOpen, FolderInput, MapPin, MoreHorizontal, Pencil,
-  Merge, Plus, Save, Scissors, Shuffle, Trash2, UserCheck, Users, X,
+  Merge, Plus, Rows3, Save, Scissors, Shuffle, Trash2, TriangleAlert, Undo2, UserCheck, Users, X,
 } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, FLOORS, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import type { Hall, HallRow, Location, RowKind } from "../lib/types";
+import type { Hall, HallRow, Location, MixRule, RowKind, SeatGroup } from "../lib/types";
 import { Card, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Field, Input } from "../components/ui/input";
@@ -20,7 +20,9 @@ import { useToast } from "../components/ui/toast";
 import { useContextMenu, type MenuEntry } from "../components/ui/contextmenu";
 import { EmptyState, Skeleton } from "../components/ui/misc";
 import { AutoDialog } from "./Distribution";
-import { neededFor, ProctorRuleDialog, ProctorsAutoNote, SplitDialog } from "../components/HallTools";
+import { evenly, neededFor, ProctorRuleDialog, ProctorsAutoNote, sectorName, SplitDialog } from "../components/HallTools";
+import { arrangeRows, clashes, cycleRows } from "../lib/rows";
+import { SEAT_COLORS, SeatMap as PlanSeatMap } from "../components/SeatPlan";
 
 /* ------------------------------------------------------------ label colours */
 
@@ -359,13 +361,12 @@ function LocationDialog({ value, onClose, onCreated }: { value: Partial<Location
 
 function stageName(t: (k: Key) => string, n: number) { return t(`stage.${n}` as Key); }
 
-function buildRows(count: number, seats: number, kind: RowKind, a: string, b: string, alternate: boolean): HallRow[] {
-  return Array.from({ length: count }, (_, i) => ({ kind, label: alternate && b ? (i % 2 ? b : a) : a, seats }));
-}
+type Group = { kind: RowKind; label: string };
 
 function AddHallsDialog({ open, onClose, locations, defaultLoc }: { open: boolean; onClose: () => void; locations: Location[]; defaultLoc: number | null }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const toast = useToast();
+  const sugg = useAsync(() => api.halls.suggestions());
   const [count, setCount] = useState(3);
   const [prefix, setPrefix] = useState("");
   const [start, setStart] = useState(1);
@@ -374,60 +375,103 @@ function AddHallsDialog({ open, onClose, locations, defaultLoc }: { open: boolea
   const [floor, setFloor] = useState(0);
   const [rowsN, setRowsN] = useState(6);
   const [seats, setSeats] = useState(8);
-  const [a, setA] = useState("");
-  const [b, setB] = useState("");
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [order, setOrder] = useState<HallRow[] | null>(null); // a shuffled order, until something changes
+  const [sectors, setSectors] = useState(1);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (open) { setLoc(defaultLoc ?? 0); setPrefix(t("halls.prefix") === "Name" ? "Hall" : "قاعة"); setA(stageName(t, 1)); setB(stageName(t, 2)); }
+    if (!open) return;
+    setLoc(defaultLoc ?? 0); setPrefix(t("halls.prefix") === "Name" ? "Hall" : "قاعة");
+    setGroups([{ kind: "stage", label: stageName(t, 1) }, { kind: "stage", label: stageName(t, 2) }]);
+    setSectors(1); setOrder(null);
   }, [open, defaultLoc, t]);
-  const rows = buildRows(rowsN, seats, "stage", a, b, true);
+  useEffect(() => setOrder(null), [rowsN, seats, groups]);
+  const rows = order ?? cycleRows(rowsN, seats, groups.filter((g) => g.label.trim()));
   const color = useLabelColors([rows]);
+  const bad = clashes(rows);
+
+  const setGroup = (i: number, p: Partial<Group>) => setGroups(groups.map((g, j) => (j === i ? { ...g, ...p } : g)));
+  const nextStage = () => {
+    const used = new Set(groups.map((g) => g.label));
+    const n = [1, 2, 3, 4, 5, 6].find((k) => !used.has(stageName(t, k)));
+    setGroups([...groups, { kind: "stage", label: n ? stageName(t, n) : "" }]);
+  };
+  const stages = [1, 2, 3, 4, 5, 6].map((n) => ({ value: stageName(t, n), label: stageName(t, n) }));
+  const sectorRows = sectors > 1 ? evenly(rows.length, sectors) : [];
 
   const submit = async () => {
     setBusy(true);
     try {
       const r = await api.halls.createMany({ count, prefix, start, proctors_needed: proctors, rows, location_id: loc || null, floor });
+      if (sectors > 1 && rows.length >= sectors) {
+        for (const id of r.ids) await api.halls.split(id, sectorRows.map((n, i) => ({ name: sectorName(i, lang, t("sector.word")), rows: n })));
+      }
       toast.success(t("halls.created", { n: r.created }));
       dataChanged();
       onClose();
     } catch (e) { toast.fail(e); } finally { setBusy(false); }
   };
-  const stages = [1, 2, 3, 4, 5, 6].map((n) => ({ value: stageName(t, n), label: stageName(t, n) }));
 
   return (
     <Dialog open={open} onClose={onClose} title={t("halls.addHalls")} wide
-      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} onClick={submit}><Plus />{t("add")} ({count})</Button></>}>
+      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={!rows.length && sectors > 1} onClick={submit}><Plus />{t("add")} ({count})</Button></>}>
       <div className="grid gap-6 md:grid-cols-[1fr_17rem]">
         <div className="grid content-start gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t("halls.location")}>
               <Select<number> value={loc} onChange={setLoc} options={[{ value: 0, label: t("halls.noLocation") }, ...locations.map((l) => ({ value: l.id, label: l.name }))]} />
             </Field>
-            <Field label={t("halls.count")}><NumberField value={count} onChange={setCount} min={1} max={200} /></Field>
+            <Field label={t("floor.label")}><FloorSelect value={floor} onChange={setFloor} /></Field>
             <Field label={t("halls.prefix")} hint={`${prefix} ${start}، ${prefix} ${start + 1}…`}>
               {(id) => <Input id={id} value={prefix} onChange={(e) => setPrefix(e.target.value)} />}
             </Field>
             <Field label={t("halls.startAt")}><NumberField value={start} onChange={setStart} min={1} max={9999} /></Field>
+            <Field label={t("halls.count")}><NumberField value={count} onChange={setCount} min={1} max={200} /></Field>
             <Field label={t("halls.proctorsNeeded")}><NumberField value={proctors} onChange={setProctors} min={0} max={12} /></Field>
-            <Field label={t("floor.label")}><FloorSelect value={floor} onChange={setFloor} /></Field>
           </div>
+
           <div className="grid gap-4 rounded-lg border border-border p-4">
             <div className="text-[13px] font-semibold">{t("halls.structure")}</div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t("halls.rowsToAdd")}><NumberField value={rowsN} onChange={setRowsN} min={0} max={40} /></Field>
               <Field label={t("halls.seatsEach")}><NumberField value={seats} onChange={setSeats} min={0} max={60} /></Field>
-              <Field label={`${t("halls.row", { n: 1 })}، 3، 5…`}>
-                <Select<string> value={a} onChange={setA} options={stages} other={setA} otherLabel={t("halls.otherStage")} />
-              </Field>
-              <Field label={`${t("halls.row", { n: 2 })}، 4، 6…`}>
-                <Select<string> value={b} onChange={setB} options={[{ value: "", label: t("halls.patternSame") }, ...stages]} other={setB} otherLabel={t("halls.otherStage")} />
-              </Field>
             </div>
+            <Field label={t("halls.groups")} hint={t("halls.groupsHint")}>
+              <div className="grid gap-2">
+                {groups.map((g, i) => (
+                  <div key={i} className="grid grid-cols-[1.25rem_auto_minmax(0,1fr)_auto] items-center gap-2">
+                    <span className="size-3 rounded-sm" style={{ background: color({ ...g, seats: 1 }) ?? "var(--border)" }} />
+                    <Segmented<RowKind> size="sm" value={g.kind} onChange={(kind) => setGroup(i, { kind, label: kind === "stage" ? stageName(t, 1) : "" })}
+                      options={(["stage", "subject", "specialty"] as RowKind[]).map((k) => ({ value: k, label: t(`halls.kind.${k}` as Key) }))} />
+                    {g.kind === "stage"
+                      ? <Select<string> size="sm" value={g.label} onChange={(v) => setGroup(i, { label: v })} options={stages} other={(v) => setGroup(i, { label: v })} otherLabel={t("halls.otherStage")} />
+                      : <LabelInput value={g.label} onChange={(v) => setGroup(i, { label: v })} suggestions={sugg.data?.[g.kind as "subject" | "specialty"] ?? []}
+                          placeholder={g.kind === "subject" ? t("halls.kind.subject") : t("staff.specialtyHint")} />}
+                    <Button size="iconSm" variant="ghost" aria-label={t("delete")} disabled={groups.length < 2} onClick={() => setGroups(groups.filter((_, j) => j !== i))}><X /></Button>
+                  </div>
+                ))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" variant="ghost" disabled={groups.length >= 8} onClick={nextStage}><Plus />{t("halls.addGroup")}</Button>
+                  <Button size="sm" variant="ghost" disabled={rows.length < 2} onClick={() => setOrder(arrangeRows(rows, true))}><Shuffle />{t("halls.shuffleRows")}</Button>
+                  {order && <Button size="sm" variant="ghost" onClick={() => setOrder(null)}>{t("halls.inTurn")}</Button>}
+                </div>
+              </div>
+            </Field>
+            {bad.size > 0 && <p className="text-[12px] text-warning">{t("halls.sameNeighbours")}</p>}
+            <Field label={t("halls.sectors")} hint={sectors > 1 ? t("halls.sectorsHint", { n: sectors, rows: sectorRows.join("، ") }) : t("halls.noSectors")}>
+              <Segmented<string> className="w-full [&>button]:flex-1 [&>button]:justify-center" value={String(sectors)} onChange={(v) => setSectors(Number(v))}
+                options={["1", "2", "3", "4"].map((v) => ({ value: v, label: v === "1" ? t("halls.noSplit") : v }))} />
+            </Field>
           </div>
         </div>
         <div className="rounded-lg border border-border bg-surface-2/60 p-4">
           <div className="mb-3 text-[12px] font-semibold text-muted">{prefix} {start}</div>
           <SeatMap rows={rows} color={color} />
+          {sectors > 1 && (
+            <div className="mt-3 flex flex-wrap gap-1.5 text-[11.5px] text-muted">
+              {sectorRows.map((n, i) => <span key={i} className="rounded border border-border px-1.5 py-0.5">{sectorName(i, lang, t("sector.word"))}: {n}</span>)}
+            </div>
+          )}
         </div>
       </div>
     </Dialog>
@@ -517,7 +561,8 @@ function HallEditor({ id }: { id: number }) {
     if (!f) return;
     setBusy(true);
     try {
-      const h = await api.halls.update(f.id, { name: f.name, location_id: f.location_id, floor: f.floor, proctors_needed: f.proctors_needed, proctors_auto: f.proctors_auto, rows: f.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
+      const { rows, ...rest } = pick(f);
+      const h = await api.halls.update(f.id, planned ? rest : { ...rest, rows });
       hall.setData(h);
       dataChanged();
       toast.success(t("saved"));
@@ -531,6 +576,8 @@ function HallEditor({ id }: { id: number }) {
   };
 
   const seatsNow = f.rows.reduce((s, r) => s + r.seats, 0);
+  const planned = f.own_seating && f.rows.some((r) => r.seq);
+  const clash = clashes(f.rows);
   const legend = [...new Map(f.rows.filter((r) => r.kind !== "empty" && r.label).map((r) => [`${r.kind}:${r.label}`, r])).values()];
 
   return (
@@ -570,17 +617,34 @@ function HallEditor({ id }: { id: number }) {
               <ProctorsAutoNote rule={rule.data ?? null} seats={seatsNow} auto={f.proctors_auto}
                 onAuto={(v) => setF({ ...f, proctors_auto: v, proctors_needed: v ? (neededFor(rule.data, seatsNow) ?? f.proctors_needed) : f.proctors_needed })} />
             </Field>
+            <Field label={t("halls.mixStages")} className="sm:col-span-2 2xl:col-span-4">
+              <Segmented<"" | MixRule> size="sm" className="w-fit" value={f.mix_stages} onChange={(v) => setF({ ...f, mix_stages: v })}
+                options={[{ value: "", label: t("mix.general") }, { value: "allow", label: t("mix.allow") }, { value: "forbid", label: t("mix.forbid") }, { value: "auto", label: t("mix.auto") }]} />
+            </Field>
           </Card>
 
-          <Card>
+          {planned ? <OwnSeating hall={f} onReset={(h) => hall.setData(h)} /> : <Card>
             <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-4">
               <div className="min-w-0 flex-1">
                 <h3 className="text-[14.5px] font-semibold">{t("halls.structure")}</h3>
                 <p className="text-[13px] text-muted">{t("halls.structureHint")}</p>
               </div>
+              <Button title={t("halls.arrangeHint")} disabled={f.rows.length < 3} onClick={() => {
+                const next = arrangeRows(f.rows);
+                if (JSON.stringify(next) === JSON.stringify(f.rows)) toast.info(t("halls.arrangeNone"));
+                else { setRows(next); toast.success(t("halls.arranged")); }
+              }}><Rows3 />{t("halls.arrange")}</Button>
+              <Button size="icon" variant="ghost" title={t("halls.shuffleRows")} aria-label={t("halls.shuffleRows")} disabled={f.rows.length < 3}
+                onClick={() => setRows(arrangeRows(f.rows, true))}><Shuffle /></Button>
               <NumberField value={quickN} onChange={setQuickN} min={1} max={20} ariaLabel={t("halls.rowsToAdd")} />
               <Button onClick={() => addRows(quickN)}><Plus />{t("halls.addRows")}</Button>
             </div>
+            {clash.size > 0 && (
+              <div className="mx-4 mt-4 flex items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-[12.5px] text-warning">
+                <TriangleAlert className="size-4 shrink-0" />{t("halls.clashN", { n: clash.size })}
+                <button className="ms-auto font-semibold hover:underline" onClick={() => setRows(arrangeRows(f.rows))}>{t("halls.arrange")}</button>
+              </div>
+            )}
             <div className="grid gap-2 p-4">
               {!f.rows.length && (
                 <button onClick={() => addRows(1)} className="u-press grid place-items-center rounded-lg border-2 border-dashed border-border-strong/70 py-10 text-[13px] text-muted hover:border-accent hover:text-accent">
@@ -590,7 +654,7 @@ function HallEditor({ id }: { id: number }) {
               {f.rows.map((r, i) => {
                 const c = color(r);
                 return (
-                  <div key={i} className="u-rise grid grid-cols-[2.25rem_auto_minmax(9rem,1fr)_auto_auto] items-center gap-2 rounded-lg border border-border bg-surface p-2 ps-0"
+                  <div key={i} className={cn("u-rise grid grid-cols-[2.25rem_auto_minmax(9rem,1fr)_auto_auto] items-center gap-2 rounded-lg border bg-surface p-2 ps-0", clash.has(i) ? "border-warning/60 bg-warning-soft/40" : "border-border")}
                     style={{ borderInlineStart: `4px solid ${c ?? "var(--border)"}`, ["--i" as string]: Math.min(i, 10) }}>
                     <span className="tabular text-center text-[12px] font-bold text-muted">{i + 1}</span>
                     <Segmented<RowKind> size="sm" value={r.kind} onChange={(kind) => setRow(i, { kind, label: kind === "empty" ? "" : kind === r.kind ? r.label : kind === "stage" ? stageName(t, 1) : "", seats: kind === "empty" ? 0 : r.seats || 8 })}
@@ -612,7 +676,7 @@ function HallEditor({ id }: { id: number }) {
                 );
               })}
             </div>
-          </Card>
+          </Card>}
         </div>
 
         <div className="grid content-start gap-4 xl:sticky xl:top-6 xl:h-fit">
@@ -661,7 +725,42 @@ function HallEditor({ id }: { id: number }) {
   );
 }
 
-const pick = (h: Hall) => ({ name: h.name, location_id: h.location_id, floor: h.floor, proctors_needed: h.proctors_needed, proctors_auto: h.proctors_auto, rows: h.rows.map(({ kind, label, seats }) => ({ kind, label, seats })) });
+const pick = (h: Hall) => ({ name: h.name, location_id: h.location_id, floor: h.floor, proctors_needed: h.proctors_needed, proctors_auto: h.proctors_auto,
+  mix_stages: h.mix_stages, rows: h.rows.map(({ kind, label, seats, stage }) => ({ kind, label, seats, stage: stage ?? "" })) });
+
+/** A hall seated seat by seat for the open session (by the students' seating): its seats and a reset. */
+function OwnSeating({ hall, onReset }: { hall: Hall; onReset: (h: Hall) => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const groups: SeatGroup[] = [];
+  const key = (g: SeatGroup) => `${g.specialty}\u0000${g.stage}`;
+  for (const r of hall.rows) for (const g of r.seq ?? []) if (g && !groups.some((x) => key(x) === key(g))) groups.push(g);
+  const grid = hall.rows.map((r) => (r.seq ?? Array(r.seats).fill(null)).map((g) => (g ? groups.findIndex((x) => key(x) === key(g)) : null)));
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-4">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[14.5px] font-semibold">{t("halls.ownSeating")}</h3>
+          <p className="text-[13px] text-muted">{t("halls.ownSeatingHint")}</p>
+        </div>
+        <Button onClick={async () => {
+          try { onReset(await api.halls.resetSeating(hall.id)); dataChanged(); } catch (e) { toast.fail(e); }
+        }}><Undo2 />{t("halls.resetSeating")}</Button>
+      </div>
+      <div className="grid gap-3 p-4">
+        <PlanSeatMap grid={grid} />
+        <div className="flex flex-wrap justify-center gap-1.5">
+          {groups.map((g, i) => (
+            <span key={i} className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-0.5 text-xs">
+              <span className="grid size-4 place-items-center rounded-sm text-[10px] font-bold text-[#1d2430]" style={{ background: SEAT_COLORS[i % SEAT_COLORS.length] }}>{i + 1}</span>
+              {[g.specialty, g.stage].filter(Boolean).join(" — ")}
+            </span>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 export function FloorSelect({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const { t } = useI18n();

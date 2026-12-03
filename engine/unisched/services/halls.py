@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 
-from . import sessions
+from . import seating, sessions
 from .errors import ServiceError
 
 KINDS = ("stage", "subject", "specialty", "empty")
@@ -21,9 +21,19 @@ MAX_ROWS = 40
 
 
 def _rows(ctx, hall_id: int) -> list[dict]:
-    return ctx.db.all(
-        "SELECT id, idx, kind, label, seats FROM hall_rows WHERE hall_id = ? ORDER BY idx", (hall_id,)
+    """The hall's rows as the open session seats them."""
+    rows = ctx.db.all(
+        f"SELECT idx AS id, idx, kind, label, stage, seats, seq FROM {sessions.ROWS} r WHERE r.hall_id = ? ORDER BY idx", (hall_id,)
     )
+    for r in rows:
+        r["seq"] = seating.load_seq(r["seq"])
+    return rows
+
+
+def _base_rows(ctx, hall_id: int) -> list[dict]:
+    """The hall's own rows, whatever a session does with them."""
+    return ctx.db.all("SELECT idx AS id, idx, kind, label, stage, seats FROM hall_rows WHERE hall_id = ? ORDER BY idx",
+                      (hall_id,))
 
 
 def _proctors(ctx, hall_id: int) -> list[dict]:
@@ -46,6 +56,9 @@ def _full(ctx, hall: dict) -> dict:
         p["ground_only"] = bool(p["ground_only"])
         p["head"] = bool(p["head"])
     hall["seats"] = sum(r["seats"] for r in hall["rows"])
+    hall["own_seating"] = sessions.has_own_rows(ctx, hall["id"])  # this session seats it its own way
+    hall["mix_rule"] = seating.rule_for(ctx, hall["mix_stages"])  # allow | forbid | auto, after the general setting
+    hall["mixed"] = seating.mixes(hall["mix_rule"], [r for r in hall["rows"] if r["kind"] != "mixed"])
     return hall
 
 
@@ -68,7 +81,8 @@ def _clean_rows(rows) -> list[dict]:
         if not 0 <= seats <= 60:
             raise ServiceError("bad_seats", "Seats must be between 0 and 60")
         label = "" if kind == "empty" else " ".join(str(r.get("label", "")).split())
-        out.append({"kind": kind, "label": label[:80], "seats": seats})
+        stage = " ".join(str(r.get("stage") or "").split()) if kind in ("subject", "specialty") else ""
+        out.append({"kind": kind, "label": label[:80], "stage": stage[:40], "seats": seats})
     return out
 
 
@@ -93,6 +107,11 @@ def _clean(data: dict, partial: bool = False) -> dict:
         d["location_id"] = int(data["location_id"]) if data["location_id"] else None
     if "proctors_auto" in data:
         d["proctors_auto"] = 1 if data["proctors_auto"] else 0
+    if "mix_stages" in data:
+        m = data["mix_stages"] or ""
+        if m not in ("", *seating.RULES):
+            raise ServiceError("bad_mix", "Unknown setting")
+        d["mix_stages"] = m
     if "proctors_needed" in data:
         try:
             n = int(data["proctors_needed"])
@@ -147,8 +166,8 @@ def _write_rows(db, hall_id: int, rows: list[dict]) -> None:
     db.conn.execute("DELETE FROM hall_rows WHERE hall_id = ?", (hall_id,))
     for i, r in enumerate(rows, start=1):
         db.conn.execute(
-            "INSERT INTO hall_rows (hall_id, idx, kind, label, seats) VALUES (?,?,?,?,?)",
-            (hall_id, i, r["kind"], r["label"], r["seats"]),
+            "INSERT INTO hall_rows (hall_id, idx, kind, label, seats, stage) VALUES (?,?,?,?,?,?)",
+            (hall_id, i, r["kind"], r["label"], r["seats"], r.get("stage", "")),
         )
 
 
@@ -201,8 +220,25 @@ def create_many(ctx, count: int, prefix: str = "", proctors_needed: int = 2,
     return {"created": len(ids), "ids": ids}
 
 
-def update(ctx, id: int, data: dict) -> dict:
+def _write_session_rows(ctx, db, hall_id: int, rows: list[dict]) -> None:
+    sid = sessions.current_id(ctx)
+    db.conn.execute("DELETE FROM session_rows WHERE session_id = ? AND hall_id = ?", (sid, hall_id))
+    db.conn.executemany("INSERT INTO session_rows (session_id, hall_id, idx, kind, label, seats, stage) VALUES (?,?,?,?,?,?,?)",
+                        [(sid, hall_id, i, r["kind"], r["label"], r["seats"], r.get("stage", ""))
+                         for i, r in enumerate(rows, start=1)])
+
+
+def reset_seating(ctx, id: int) -> dict:
+    """The open session seats this hall like the hall itself again."""
     get(ctx, id)
+    ctx.db.run("DELETE FROM session_rows WHERE session_id = ? AND hall_id = ?", (sessions.current_id(ctx), int(id)))
+    return get(ctx, id)
+
+
+def update(ctx, id: int, data: dict) -> dict:
+    """Edit a hall. Its rows go to the open session's own seating when that session has one."""
+    get(ctx, id)
+    own = sessions.has_own_rows(ctx, id)
     d = _clean(data, partial=True)
     rows = _clean_rows(data["rows"]) if "rows" in data else None
     with ctx.db.tx() as db:
@@ -210,7 +246,10 @@ def update(ctx, id: int, data: dict) -> dict:
             sets = ", ".join(f"{k} = ?" for k in d)
             db.conn.execute(f"UPDATE halls SET {sets}, updated_at = datetime('now') WHERE id = ?", [*d.values(), id])
         if rows is not None:
-            _write_rows(db, id, rows)
+            if own:
+                _write_session_rows(ctx, db, id, rows)
+            else:
+                _write_rows(db, id, rows)
         if "proctors_needed" in d:
             _trim_slots(db, id, d["proctors_needed"])
         _follow_rule(ctx, db, [id])
@@ -223,14 +262,14 @@ def update(ctx, id: int, data: dict) -> dict:
 def duplicate(ctx, id: int) -> dict:
     h = get(ctx, id)
     return create(ctx, {"name": f"{h['name']} (2)", "location_id": h["location_id"], "notes": h["notes"],
-                        "floor": h["floor"],
-                        "proctors_needed": h["proctors_needed"], "rows": h["rows"]})
+                        "floor": h["floor"], "mix_stages": h["mix_stages"],
+                        "proctors_needed": h["proctors_needed"], "rows": _base_rows(ctx, id)})
 
 
 def apply_structure(ctx, source_id: int, target_ids: list[int]) -> dict:
     """Copy one hall's rows and invigilator count onto other halls."""
     src = get(ctx, source_id)
-    rows = _clean_rows(src["rows"])
+    rows = _clean_rows(_base_rows(ctx, source_id))
     n = 0
     with ctx.db.tx() as db:
         for t in target_ids:
@@ -273,13 +312,13 @@ def restore(ctx, snapshot: list[dict]) -> dict:
             if db.conn.execute("SELECT 1 FROM halls WHERE id = ?", (h["id"],)).fetchone():
                 continue
             db.conn.execute(
-                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active, proctors_auto, group_id, group_name) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active, proctors_auto, group_id, group_name, mix_stages) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (h["id"], h["name"], h.get("location_id") if h.get("location_id") and db.conn.execute(
                     "SELECT 1 FROM locations WHERE id = ?", (h["location_id"],)).fetchone() else None,
                  h.get("floor", 0), h["proctors_needed"], h.get("notes", ""), h.get("position", 0),
                  1 if h.get("active", True) else 0, 1 if h.get("proctors_auto", True) else 0,
-                 h.get("group_id"), h.get("group_name", "")),
+                 h.get("group_id"), h.get("group_name", ""), h.get("mix_stages", "")),
             )
             _write_rows(db, h["id"], _clean_rows(h.get("rows", [])))
             for p in h.get("proctors", []):
@@ -297,6 +336,9 @@ def suggestions(ctx) -> dict:
     for k in ("subject", "specialty"):
         out[k] = [r["label"] for r in ctx.db.all(
             "SELECT label, COUNT(*) c FROM hall_rows WHERE kind = ? AND label <> '' GROUP BY label ORDER BY c DESC LIMIT 30", (k,))]
+    out["stage"] = [r["v"] for r in ctx.db.all(
+        "SELECT v, COUNT(*) c FROM (SELECT label v FROM hall_rows WHERE kind = 'stage' UNION ALL SELECT stage v FROM hall_rows) "
+        "WHERE v <> '' GROUP BY v ORDER BY c DESC LIMIT 30")]
     out["specialty"] = sorted(set(out["specialty"]) | {
         r["specialty"] for r in ctx.db.all("SELECT DISTINCT specialty FROM staff WHERE specialty <> ''")})
     return out
@@ -407,7 +449,7 @@ def split(ctx, id: int, sectors: list) -> dict:
         names.append(name)
     if len(set(names)) != len(names):
         raise ServiceError("bad_sectors", "Sector names must differ")
-    rows = _clean_rows(h["rows"])
+    rows = _clean_rows(_base_rows(ctx, h["id"]))
     if sum(counts) != len(rows):
         raise ServiceError("bad_sectors", "The sectors' rows must add up to the hall's rows", {"rows": len(rows)})
     chunks, i = [], 0
@@ -428,6 +470,7 @@ def split(ctx, id: int, sectors: list) -> dict:
 
     ids = [h["id"]]
     with ctx.db.tx() as db:
+        db.conn.execute("DELETE FROM session_rows WHERE hall_id = ?", (h["id"],))  # sessions seat it afresh
         db.conn.execute("""UPDATE halls SET name = ?, group_id = ?, group_name = ?, proctors_needed = ?,
                            updated_at = datetime('now') WHERE id = ?""",
                         (f"{base} — {names[0]}", h["id"], base, needed(chunks[0]), h["id"]))
@@ -436,10 +479,10 @@ def split(ctx, id: int, sectors: list) -> dict:
         for name, chunk in zip(names[1:], chunks[1:]):
             new = db.conn.execute(
                 """INSERT INTO halls (name, location_id, floor, proctors_needed, notes, position, active,
-                                      proctors_auto, group_id, group_name)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                                      proctors_auto, group_id, group_name, mix_stages)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (f"{base} — {name}", h["location_id"], h["floor"], needed(chunk), h["notes"], h["position"],
-                 1 if h["active"] else 0, 1 if h["proctors_auto"] else 0, h["id"], base)).lastrowid
+                 1 if h["active"] else 0, 1 if h["proctors_auto"] else 0, h["id"], base, h["mix_stages"])).lastrowid
             _write_rows(db, new, chunk)
             ids.append(new)
         # sessions that pick their halls keep the whole hall: every sector
@@ -460,7 +503,7 @@ def merge(ctx, id: int) -> dict:
     rows, needed = [], 0
     for i in order:
         g = get(ctx, i)
-        rows += _clean_rows(g["rows"])
+        rows += _clean_rows(_base_rows(ctx, i))
         needed += g["proctors_needed"]
     if len(rows) > MAX_ROWS:
         raise ServiceError("too_many_rows", f"At most {MAX_ROWS} rows", {"max": MAX_ROWS})
@@ -468,6 +511,7 @@ def merge(ctx, id: int) -> dict:
     marks = ",".join("?" for _ in others)
     freed = ctx.db.scalar(f"SELECT COUNT(*) FROM assignments WHERE hall_id IN ({marks})", others) if others else 0
     with ctx.db.tx() as db:
+        db.conn.execute(f"DELETE FROM session_rows WHERE hall_id IN ({','.join('?' for _ in order)})", order)
         db.conn.execute("""UPDATE halls SET name = ?, group_id = NULL, group_name = '', proctors_needed = ?,
                            updated_at = datetime('now') WHERE id = ?""", (h["group_name"] or h["name"], min(12, needed), first))
         _write_rows(db, first, rows)

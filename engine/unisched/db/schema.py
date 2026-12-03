@@ -138,6 +138,33 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE halls ADD COLUMN group_id INTEGER",
         "ALTER TABLE halls ADD COLUMN group_name TEXT NOT NULL DEFAULT ''",
     ],
+    # 7: a session's own seating of a hall (which stage sits in which row in that shift)
+    [
+        """CREATE TABLE session_rows (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+            idx INTEGER NOT NULL,
+            kind TEXT NOT NULL CHECK (kind IN ('stage', 'subject', 'specialty', 'empty', 'mixed')),
+            label TEXT NOT NULL DEFAULT '',
+            seats INTEGER NOT NULL DEFAULT 0 CHECK (seats BETWEEN 0 AND 60),
+            stage TEXT NOT NULL DEFAULT '',
+            seq TEXT NOT NULL DEFAULT ''  -- seat by seat, front to back: [[specialty, stage] | null, ...]
+        )""",
+        # a subject or specialty row can also name its stage ("analytics, second stage")
+        "ALTER TABLE hall_rows ADD COLUMN stage TEXT NOT NULL DEFAULT ''",
+        # may neighbours share a specialty when their stages differ? '' = as the general setting
+        "ALTER TABLE halls ADD COLUMN mix_stages TEXT NOT NULL DEFAULT ''",
+        "CREATE INDEX session_rows_by_hall ON session_rows (session_id, hall_id, idx)",
+        # the students: each department's stages and how many students each has
+        """CREATE TABLE cohorts (
+            id INTEGER PRIMARY KEY,
+            department TEXT NOT NULL DEFAULT '',
+            stage TEXT NOT NULL DEFAULT '',
+            students INTEGER NOT NULL DEFAULT 0 CHECK (students BETWEEN 0 AND 100000),
+            position INTEGER NOT NULL DEFAULT 0
+        )""",
+    ],
 ]
 
 

@@ -572,3 +572,95 @@ def test_split_a_big_hall_into_sectors_and_merge(d):
     assert m["hall"]["name"] == "القاعة الكبرى" and len(m["hall"]["rows"]) == 6
     assert m["hall"]["proctors_needed"] == 6 and m["removed"] == 2 and m["hall"]["group_id"] is None
     assert len(call(d, "halls.list")) == 2
+
+
+# ---------------------------------------------------------------- students & planner
+
+def _near(grid):
+    """Pairs of seats next to each other: side by side (same seat, next row) and front/back."""
+    for r, row in enumerate(grid):
+        for s, g in enumerate(row):
+            if s and row[s - 1] is not None and g is not None:
+                yield row[s - 1], g
+            if r and s < len(grid[r - 1]) and grid[r - 1][s] is not None and g is not None:
+                yield grid[r - 1][s], g
+
+
+def test_planner_seats_students_seat_by_seat(d):
+    hs = [call(d, "halls.create", data={"name": f"ق{i}", "rows": [{"kind": "stage", "label": "", "seats": 6}] * 4})["id"]
+          for i in range(3)]
+    saved = call(d, "students.save", items=[
+        {"department": "تحليلات", "stage": "الثانية", "students": 20},
+        {"department": "تحليلات", "stage": "الثالثة", "students": 20},
+        {"department": "حاسبات", "stage": "الثانية", "students": 12},
+    ])
+    assert [x["students"] for x in saved] == [20, 20, 12]
+    with pytest.raises(ServiceError) as e:
+        call(d, "students.save", items=[{"department": "أ", "stage": "1", "students": 1}] * 2)
+    assert e.value.code == "duplicate_group"
+
+    groups = [{"department": x["department"], "stage": x["stage"], "students": x["students"]} for x in saved]
+    # one shift, mixing stages of a specialty forbidden: the two analytics stages may not sit together
+    p = call(d, "planner.preview", groups=groups, shifts=[{"start_time": "08:30", "end_time": "10:30"}],
+             options={"mix": "forbid"})
+    sh = p["shifts"][0]
+    seated = sum(h["students"] for h in sh["halls"])
+    assert seated + p["unplaced"] == 52 and p["clashes"] == 0
+    gs = p["groups"]
+    for h in sh["halls"]:
+        for a, b in _near(h["grid"]):
+            assert gs[a] != gs[b] and gs[a]["specialty"] != gs[b]["specialty"]
+    # allowing it seats everyone, and still no two of one stage of a department together
+    p2 = call(d, "planner.preview", groups=groups, shifts=[{"start_time": "08:30", "end_time": "10:30"}],
+              options={"mix": "allow"})
+    assert p2["unplaced"] == 0 and p2["clashes"] == 0
+    assert p2["unplaced"] <= p["unplaced"]
+    for h in p2["shifts"][0]["halls"]:
+        for a, b in _near(h["grid"]):
+            assert a != b
+
+    # two shifts: each group stays whole in one shift
+    p3 = call(d, "planner.preview", groups=groups, shifts=[{"start_time": "08:30", "end_time": "10:30"},
+                                                            {"start_time": "11:00", "end_time": "13:00"}],
+              options={"mix": "auto"})
+    owners = {}
+    for i, s in enumerate(p3["shifts"]):
+        for gi in s["counts"]:
+            owners.setdefault(gi, set()).add(i)
+    assert all(len(v) == 1 for v in owners.values()) and p3["unplaced"] == 0
+
+    # apply: a session per shift, with its halls seated its own way
+    r = call(d, "planner.apply", day="2026-12-06", groups=groups,
+             shifts=[{"start_time": "08:30", "end_time": "10:30"}, {"start_time": "13:00", "end_time": "15:00"}],
+             options={"mix": "allow"})
+    assert r["created"] == 2
+    ses = [s for s in call(d, "sessions.list") if s["day"] == "2026-12-06"]
+    assert {s["start_time"] for s in ses} == {"08:30", "13:00"} and {s["period"] for s in ses} == {"morning", "evening"}
+    call(d, "sessions.open", id=r["planned"][0])
+    used = [h for h in call(d, "halls.list") if h["live"]]
+    assert used and all(h["own_seating"] for h in used)
+    assert sum(h["seats"] for h in used) == sum(r2["students"] for r2 in call(d, "planner.preview", groups=groups,
+        shifts=[{"start_time": "08:30", "end_time": "10:30"}, {"start_time": "13:00", "end_time": "15:00"}],
+        options={"mix": "allow"})["shifts"][0]["halls"])
+    assert any(row["seq"] for row in used[0]["rows"])
+    # the hall's own structure is untouched, and the session can go back to it
+    call(d, "halls.resetSeating", id=used[0]["id"])
+    h = call(d, "halls.get", id=used[0]["id"])
+    assert not h["own_seating"] and h["seats"] == 24 and all(row["seq"] is None for row in h["rows"])
+    # applying again reuses the sessions at those hours
+    r2 = call(d, "planner.apply", day="2026-12-06", groups=groups,
+              shifts=[{"start_time": "08:30", "end_time": "10:30"}], options={"mix": "allow"})
+    assert r2["reused"] == 1 and r2["created"] == 0
+
+
+def test_row_stage_and_mix_setting(d):
+    h = call(d, "halls.create", data={"name": "ق", "rows": [
+        {"kind": "specialty", "label": "تحليلات", "stage": "الثانية", "seats": 5},
+        {"kind": "specialty", "label": "تحليلات", "stage": "الثالثة", "seats": 5},
+    ]})
+    assert h["rows"][0]["stage"] == "الثانية" and h["mix_rule"] == "auto" and h["mixed"] is True
+    h = call(d, "halls.update", id=h["id"], data={"mix_stages": "forbid"})
+    assert h["mix_rule"] == "forbid" and h["mixed"] is False
+    assert call(d, "seating.setRules", data={"mix": "allow"})["mix"] == "allow"
+    assert call(d, "halls.update", id=h["id"], data={"mix_stages": ""})["mix_rule"] == "allow"
+    assert "الثانية" in call(d, "halls.suggestions")["stage"]

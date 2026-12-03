@@ -23,7 +23,7 @@ export interface NavPrefs {
 }
 
 export const NAV_GROUPS: { id: "setup" | "work" | "system"; pages: PageId[] }[] = [
-  { id: "setup", pages: ["dashboard", "staff", "halls"] },
+  { id: "setup", pages: ["dashboard", "staff", "halls", "students"] },
   { id: "work", pages: ["exams", "distribution", "reports", "stats"] },
   { id: "system", pages: ["settings", "updates"] },
 ];

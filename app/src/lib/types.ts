@@ -17,8 +17,13 @@ export interface Staff {
   created_at: string;
 }
 
-export type RowKind = "stage" | "subject" | "specialty" | "empty";
-export interface HallRow { id?: number; idx?: number; kind: RowKind; label: string; seats: number }
+export type RowKind = "stage" | "subject" | "specialty" | "empty" | "mixed";
+/** a group of students: a department (or subject) and a stage, either may be empty */
+export interface SeatGroup { specialty: string; stage: string }
+export type MixRule = "allow" | "forbid" | "auto";
+export interface HallRow { id?: number; idx?: number; kind: RowKind; label: string; seats: number; stage?: string;
+  /** seated seat by seat for this session (front to back) */
+  seq?: (SeatGroup | null)[] | null }
 export interface Proctor { slot: number; id: number; name: string; role: Role; specialty: string; ground_only: boolean; head: boolean }
 
 export interface Hall {
@@ -45,6 +50,31 @@ export interface Hall {
   group_name: string;
   /** takes part in the exam: the hall and its location are on, and the open session uses it */
   live: boolean;
+  /** the open session seats this hall its own way (from the planner) */
+  own_seating: boolean;
+  /** this hall's own setting for one specialty's stages side by side ("" = the general one) */
+  mix_stages: "" | MixRule;
+  mix_rule: MixRule;
+  mixed: boolean;
+}
+
+export interface Cohort { id?: number; department: string; stage: string; students: number }
+export interface SeatingRules { mix: MixRule; side: boolean; front: boolean; same_stage: boolean }
+export interface PlanGroup extends SeatGroup { name: string; students: number; shift: number | null }
+export interface PlanHall {
+  id: number; name: string; location_name: string | null; grid: (number | null)[][]; capacity: number;
+  students: number; counts: Record<string, number>; rule: MixRule; mixed: boolean; clashes: number;
+}
+export interface PlanShift { start_time: string; end_time: string; counts: Record<string, number>; halls: PlanHall[]; students: number; unplaced: Record<string, number> }
+export interface Plan {
+  groups: PlanGroup[]; shifts: PlanShift[]; options: SeatingRules; seats: number; students: number; unplaced: number; clashes: number;
+  halls: { id: number; name: string; location_name: string | null; capacity: number; rule: MixRule }[];
+}
+export interface PlanInput {
+  groups: { department: string; stage: string; students: number; shift?: number | null }[];
+  shifts: { start_time: string; end_time: string }[];
+  hall_ids?: number[] | null; options?: Partial<SeatingRules> & { random?: boolean };
+  hall_rules?: Record<number, MixRule>; seed?: number;
 }
 
 export interface Location {

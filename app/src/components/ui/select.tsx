@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, onTop } from "../../lib/utils";
 
 export interface Option<T extends string | number> { value: T; label: ReactNode; hint?: ReactNode; group?: string; icon?: ReactNode; text?: string }
 
@@ -16,7 +16,7 @@ export function Select<T extends string | number>({
   const [active, setActive] = useState(0);
   const [otherText, setOtherText] = useState("");
   const btn = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean }>({ top: 0, left: 0, width: 0, up: false });
   const current = options.find((o) => o.value === value);
 
@@ -73,7 +73,7 @@ export function Select<T extends string | number>({
       </button>
       {open && createPortal(
         <div
-          ref={menu} role="listbox" onKeyDown={onKey}
+          ref={(el) => { menu.current = el; onTop(el); }} role="listbox" onKeyDown={onKey}
           className="u-menu fixed z-[9000] max-h-80 overflow-auto rounded-lg border border-border bg-surface p-1 shadow-xl"
           style={{ top: pos.top, left: pos.left, width: pos.width, transformOrigin: pos.up ? "bottom" : "top" }}
         >

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { cn } from "../../lib/utils";
+import { cn, onTop } from "../../lib/utils";
 
 export interface MenuItem { label: ReactNode; icon?: ReactNode; shortcut?: string; danger?: boolean; disabled?: boolean; run: () => void }
 export type MenuEntry = MenuItem | "sep";
@@ -10,7 +10,7 @@ const Ctx = createContext<Open>(() => {});
 /** Our own context menu. The browser one is disabled everywhere (see App). */
 export function ContextMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuEntry[] } | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const open = useCallback<Open>((e, items) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items }); }, []);
   useLayoutEffect(() => {
@@ -31,7 +31,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={open}>
       {children}
       {menu && createPortal(
-        <div ref={ref} role="menu" className="u-menu fixed z-[9600] min-w-48 rounded-lg border border-border bg-surface p-1 shadow-xl"
+        <div ref={(el) => { ref.current = el; onTop(el); }} role="menu" className="u-menu fixed z-[9600] min-w-48 rounded-lg border border-border bg-surface p-1 shadow-xl"
           style={{ left: pos.x || menu.x, top: pos.y || menu.y, transformOrigin: "top left" }}>
           {menu.items.map((it, i) =>
             it === "sep" ? <div key={i} className="my-1 h-px bg-border" /> : (

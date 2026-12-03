@@ -189,7 +189,7 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
 }
 
 /** A 12-hour time: hour and minutes typed as "8:30", and ص/م (AM/PM). The value stays "HH:MM". */
-function TimeInput({ label, value, onChange, disabled, lang }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; lang: string }) {
+export function TimeInput({ label, value, onChange, disabled, lang }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean; lang: string }) {
   const shown = (v: string) => { if (!v) return ""; const { h, m } = to12(v); return `${h}:${String(m).padStart(2, "0")}`; };
   const [text, setText] = useState(shown(value));
   const [pm, setPm] = useState(value ? to12(value).pm : false);

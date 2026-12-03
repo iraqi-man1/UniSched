@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import random
 
-from . import sessions
+from . import seating, sessions
 from .errors import ServiceError
 
 ROLE_ORDER = ("teacher", "employee", "rapporteur", "head")
@@ -91,15 +91,27 @@ def _hall(ctx, hall_id: int) -> dict:
     return h
 
 
+def _labels_of(r) -> set[str]:
+    """Subjects and specialties sitting in a row (a row seated seat by seat may hold several)."""
+    if r["kind"] == "mixed":
+        return {_norm(g["specialty"]) for g in seating.load_seq(r["seq"]) or [] if g and g["specialty"]}
+    return {_norm(r["label"])}
+
+
+_LABEL_SQL = f"SELECT hall_id, kind, label, seq FROM {sessions.ROWS} r WHERE kind IN ('subject','specialty','mixed') AND label <> ''"
+
+
 def _hall_labels(ctx, hall_id: int) -> set[str]:
-    return {_norm(r["label"]) for r in ctx.db.all(
-        "SELECT label FROM hall_rows WHERE hall_id = ? AND kind IN ('subject','specialty') AND label <> ''", (hall_id,))}
+    out: set[str] = set()
+    for r in ctx.db.all(_LABEL_SQL + " AND r.hall_id = ?", (hall_id,)):
+        out |= _labels_of(r)
+    return out
 
 
 def _all_labels(ctx) -> dict[int, set[str]]:
     out: dict[int, set[str]] = {}
-    for r in ctx.db.all("SELECT hall_id, label FROM hall_rows WHERE kind IN ('subject','specialty') AND label <> ''"):
-        out.setdefault(r["hall_id"], set()).add(_norm(r["label"]))
+    for r in ctx.db.all(_LABEL_SQL):
+        out.setdefault(r["hall_id"], set()).update(_labels_of(r))
     return out
 
 
