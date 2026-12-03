@@ -20,8 +20,14 @@ from .errors import ServiceError
 PERIODS = ("morning", "evening")
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
-LIVE = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
+# a hall is switched on when it and its location (if any) are on
+ON = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
           (SELECT 1 FROM locations l WHERE l.id = h.location_id AND l.active = 1))"""
+_CUR = "(SELECT CAST(value AS INTEGER) FROM kv WHERE key = 'current_session')"
+# ...and is used by the session being worked on: a session lists its halls, or lists none and uses them all
+IN_SESSION = f"""(NOT EXISTS (SELECT 1 FROM session_halls sh WHERE sh.session_id = {_CUR})
+          OR EXISTS (SELECT 1 FROM session_halls sh WHERE sh.session_id = {_CUR} AND sh.hall_id = h.id))"""
+LIVE = f"{ON} AND {IN_SESSION}"
 ORDER = "se.day = '', se.day, CASE se.period WHEN 'morning' THEN 0 ELSE 1 END, se.start_time = '', se.start_time, se.id"
 
 
@@ -76,8 +82,8 @@ def switch(ctx, id: int) -> dict:
     if id != cur:
         with ctx.db.tx() as db:
             _stash(db.conn, cur)
+            _set_current(db.conn, id)  # first: loading keeps only the halls of the session being opened
             _load(db.conn, id)
-            _set_current(db.conn, id)
         ctx.db.log("session.open", _label(ctx, id))
     return state(ctx)
 
@@ -105,8 +111,8 @@ def _rows(ctx, exam_id: int) -> list[dict]:
     return rows
 
 
-def _session(r: dict, cur: int, filled: int, absences: int) -> dict:
-    return {"id": r["id"], "exam_id": r["exam_id"], "day": r["day"], "period": r["period"], "note": r["note"],
+def _session(r: dict, cur: int, filled: int, absences: int, halls: list[int]) -> dict:
+    return {"hall_ids": halls,"id": r["id"], "exam_id": r["exam_id"], "day": r["day"], "period": r["period"], "note": r["note"],
             "start_time": r["start_time"], "end_time": r["end_time"],
             "current": r["id"] == cur, "filled": filled, "absences": absences}
 
@@ -119,8 +125,17 @@ def list_(ctx, exam_id: int | None = None) -> list[dict]:
         filled[r["session_id"]] = filled.get(r["session_id"], 0) + 1
     absent = {r["session_id"]: r["n"] for r in ctx.db.all(
         "SELECT session_id, COUNT(*) n FROM absences GROUP BY session_id")}
-    return [_session(r, cur, filled.get(r["id"], 0), absent.get(r["id"], 0)) for r in ctx.db.all(
-        f"SELECT se.* FROM sessions se WHERE se.exam_id = ? ORDER BY {ORDER}", (eid,))]
+    halls: dict[int, list[int]] = {}
+    for r in ctx.db.all("SELECT session_id, hall_id FROM session_halls ORDER BY hall_id"):
+        halls.setdefault(r["session_id"], []).append(r["hall_id"])
+    on = {r["id"]: r["proctors_needed"] for r in ctx.db.all(f"SELECT h.id, h.proctors_needed FROM halls h WHERE {ON}")}
+    out = []
+    for r in ctx.db.all(f"SELECT se.* FROM sessions se WHERE se.exam_id = ? ORDER BY {ORDER}", (eid,)):
+        hs = halls.get(r["id"], [])
+        x = _session(r, cur, filled.get(r["id"], 0), absent.get(r["id"], 0), hs)
+        x["needed"] = sum(n for i, n in on.items() if not hs or i in hs)  # places in the halls it uses
+        out.append(x)
+    return out
 
 
 def state(ctx) -> dict:
@@ -153,9 +168,21 @@ def _exists(ctx, exam_id, day, period, start, skip=0):
                            {"day": day, "period": period, "start": start or ""})
 
 
+def _set_halls(conn, sid: int, hall_ids) -> None:
+    """The halls a session uses; none (or every hall that is on) means all of them."""
+    conn.execute("DELETE FROM session_halls WHERE session_id = ?", (sid,))
+    ids = {int(i) for i in hall_ids or []}
+    on = {r[0] for r in conn.execute(f"SELECT h.id FROM halls h WHERE {ON}")}
+    if ids & on and not on <= ids:
+        conn.executemany("INSERT INTO session_halls (session_id, hall_id) VALUES (?, ?)",
+                         [(sid, i) for i in sorted(ids & on)])
+
+
 def create(ctx, day: str = "", period: str = "morning", note: str = "", exam_id: int | None = None,
-           copy_from: int | None = None, open: bool = True, start_time: str = "", end_time: str = "") -> dict:
-    """A new session. copy_from starts it with another session's distribution."""
+           copy_from: int | None = None, open: bool = True, start_time: str = "", end_time: str = "",
+           hall_ids: list[int] | None = None) -> dict:
+    """A new session. copy_from starts it with another session's distribution (and its halls,
+    unless hall_ids is given)."""
     start_time, end_time = (start_time or "").strip(), (end_time or "").strip()
     _check(day, period, start_time, end_time)
     eid = int(exam_id) if exam_id else current_exam_id(ctx)
@@ -165,6 +192,11 @@ def create(ctx, day: str = "", period: str = "morning", note: str = "", exam_id:
         sid = db.conn.execute("INSERT INTO sessions (exam_id, day, period, note, start_time, end_time) "
                               "VALUES (?,?,?,?,?,?)",
                               (eid, day or "", period, str(note)[:200], start_time, end_time)).lastrowid
+        if hall_ids is not None:
+            _set_halls(db.conn, sid, hall_ids)
+        elif copy_from:
+            db.conn.execute("INSERT INTO session_halls (session_id, hall_id) SELECT ?, hall_id FROM session_halls "
+                            "WHERE session_id = ?", (sid, int(copy_from)))
         if copy_from:
             src = int(copy_from)
             if src == cur:
@@ -179,7 +211,9 @@ def create(ctx, day: str = "", period: str = "morning", note: str = "", exam_id:
 
 
 def update(ctx, id: int, day: str | None = None, period: str | None = None, note: str | None = None,
-           start_time: str | None = None, end_time: str | None = None) -> dict:
+           start_time: str | None = None, end_time: str | None = None, hall_ids: list[int] | None = None) -> dict:
+    """Edit a session. hall_ids changes the halls it uses ([] = all); invigilators of a hall
+    taken out of the open session are freed, and come back with `previous` for undo."""
     r = ctx.db.one("SELECT * FROM sessions WHERE id = ?", (int(id),))
     if not r:
         raise ServiceError("not_found", "Session not found", {"id": id})
@@ -188,8 +222,19 @@ def update(ctx, id: int, day: str | None = None, period: str | None = None, note
     b = r["end_time"] if end_time is None else end_time.strip()
     _check(d, p, a, b)
     _exists(ctx, r["exam_id"], d, p, a, r["id"])
-    ctx.db.run("UPDATE sessions SET day = ?, period = ?, note = ?, start_time = ?, end_time = ? WHERE id = ?",
-               (d, p, r["note"] if note is None else str(note)[:200], a, b, r["id"]))
+    previous: list[dict] = []
+    with ctx.db.tx() as db:
+        db.conn.execute("UPDATE sessions SET day = ?, period = ?, note = ?, start_time = ?, end_time = ? WHERE id = ?",
+                        (d, p, r["note"] if note is None else str(note)[:200], a, b, r["id"]))
+        if hall_ids is not None:
+            _set_halls(db.conn, r["id"], hall_ids)
+            if r["id"] == current_id(ctx):
+                previous = [dict(x) for x in db.conn.execute(
+                    f"""SELECT a.hall_id, a.staff_id, a.slot, a.head FROM assignments a JOIN halls h ON h.id = a.hall_id
+                        WHERE NOT ({IN_SESSION})""").fetchall()]
+                db.conn.execute(f"DELETE FROM assignments WHERE hall_id IN (SELECT h.id FROM halls h WHERE NOT ({IN_SESSION}))")
+    if previous:
+        return {**state(ctx), "freed": len(previous), "previous": previous}
     return state(ctx)
 
 
@@ -242,6 +287,8 @@ def exam_create(ctx, name: str, copy_from: int | None = None, copy_assignments: 
                                       "VALUES (?,?,?,?,?,?)", (eid, se["day"], se["period"], se["note"],
                                                                se["start_time"], se["end_time"])).lastrowid
                 first = first or sid
+                db.conn.execute("INSERT INTO session_halls (session_id, hall_id) SELECT ?, hall_id FROM session_halls "
+                                "WHERE session_id = ?", (sid, se["id"]))
                 if copy_assignments:
                     db.conn.execute("""INSERT INTO session_assignments (session_id, hall_id, staff_id, slot, head)
                                        SELECT ?, hall_id, staff_id, slot, head FROM session_assignments

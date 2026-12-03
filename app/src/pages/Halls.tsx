@@ -270,7 +270,7 @@ function HallsList() {
                         <UserCheck className="size-3.5" /><span dir="ltr" className="tabular">{h.proctors.length}/{h.proctors_needed}</span>
                       </span>
                     ) : (
-                      <span className="ms-auto">{h.active ? t("halls.locationOff") : t("halls.inactive")}</span>
+                      <span className="ms-auto">{!h.active ? t("halls.inactive") : !h.location_active ? t("halls.locationOff") : t("halls.notInSession")}</span>
                     )}
                     <Fwd className="size-3.5 opacity-0 transition-opacity group-hover:opacity-100" />
                   </div>

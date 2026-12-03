@@ -22,9 +22,8 @@ from .errors import ServiceError
 ROLE_ORDER = ("teacher", "employee", "rapporteur", "head")
 RULE_DEFAULTS = {"strict_specialty": True}
 
-# a hall takes part in the exam when it is on and its location (if any) is on
-LIVE = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
-          (SELECT 1 FROM locations l WHERE l.id = h.location_id AND l.active = 1))"""
+# a hall takes part when it and its location (if any) are on, and the open session uses it
+LIVE = sessions.LIVE
 MAX_PROCTORS = 12  # as in the halls table
 
 
@@ -113,8 +112,9 @@ def summary(ctx) -> dict:
     incomplete = ctx.db.scalar(
         f"""SELECT COUNT(*) FROM halls h WHERE {LIVE} AND h.proctors_needed >
            (SELECT COUNT(*) FROM assignments a WHERE a.hall_id = h.id)""") or 0
-    inactive = ctx.db.scalar(f"SELECT COUNT(*) FROM halls h WHERE NOT ({LIVE})") or 0
-    return {"needed": needed, "filled": filled, "open": needed - filled, "available": available,
+    inactive = ctx.db.scalar(f"SELECT COUNT(*) FROM halls h WHERE NOT ({sessions.ON})") or 0
+    outside = ctx.db.scalar(f"SELECT COUNT(*) FROM halls h WHERE {sessions.ON} AND NOT {sessions.IN_SESSION}") or 0
+    return {"outside_session": outside, "halls_on": ctx.db.scalar(f"SELECT COUNT(*) FROM halls h WHERE {sessions.ON}") or 0,"needed": needed, "filled": filled, "open": needed - filled, "available": available,
             "free": free, "incomplete_halls": incomplete, "inactive_halls": inactive, "shortfall": max(0, (needed - filled) - free)}
 
 

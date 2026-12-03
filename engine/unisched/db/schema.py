@@ -124,6 +124,14 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE sessions ADD COLUMN start_time TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE sessions ADD COLUMN end_time TEXT NOT NULL DEFAULT ''",
     ],
+    # 5: the halls a session uses (none listed: every hall that is switched on)
+    [
+        """CREATE TABLE session_halls (
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+            PRIMARY KEY (session_id, hall_id)
+        )""",
+    ],
 ]
 
 

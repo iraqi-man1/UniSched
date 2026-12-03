@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import { Archive, CalendarDays, Copy, Moon, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
+import { Archive, CalendarDays, Copy, DoorOpen, Moon, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, useI18n } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
 import { addDays, dayLabel, dayShort, hoursText, isEvening, periodKey, shiftHours, today, weekday } from "../lib/dates";
-import type { Period, Session } from "../lib/types";
+import type { Assignment, Hall, Period, Session } from "../lib/types";
+import { HallPicker } from "./HallPicker";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
 import { Checkbox, Segmented } from "./ui/controls";
@@ -36,6 +37,7 @@ export function SessionBar({ className }: { className?: string }) {
   const st = useAsync(() => api.sessions.state());
   useDataChanged(() => st.reload());
   const [dialog, setDialog] = useState<{ edit?: Session; copy?: Session } | null>(null);
+  const [hallsOf, setHallsOf] = useState<Session | null>(null);
   const label = useSessionLabel();
   const s = st.data;
 
@@ -62,6 +64,7 @@ export function SessionBar({ className }: { className?: string }) {
           <button key={x.id} onClick={() => !x.current && open(x.id)}
             onContextMenu={(e) => menu(e, [
               { label: t("ses.edit"), icon: <Pencil />, run: () => setDialog({ edit: x }) },
+              { label: t("ses.hallsTitle"), icon: <DoorOpen />, run: () => setHallsOf(x) },
               { label: t("ses.copy"), icon: <Copy />, run: () => setDialog({ copy: x }) },
               { label: t("ses.delete"), icon: <Trash2 />, danger: true, disabled: (s?.sessions.length ?? 0) < 2, run: () => remove(x) },
             ])}
@@ -71,17 +74,19 @@ export function SessionBar({ className }: { className?: string }) {
             <span className="grid leading-tight">
               <span className={cn("text-[13px]", x.current ? "font-semibold" : "font-medium")}>{x.day ? `${weekday(x.day, lang)} ${dayShort(x.day)}` : t("ses.noDay")}</span>
               <span className="text-[11px] text-muted">
-                {x.start_time ? <span dir="ltr" className="tabular">{hoursText(x)}</span> : t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{s?.needed ?? 0}</span>
+                {x.start_time ? <span dir="ltr" className="tabular">{hoursText(x)}</span> : t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{x.needed}</span>
               </span>
             </span>
           </button>
         ))}
       </div>
       <div className="flex shrink-0 items-center gap-1 border-s border-border px-2">
+        {s && <Button size="sm" variant="ghost" onClick={() => setHallsOf(s.session)} title={t("ses.hallsTitle")}><DoorOpen />{t("ses.halls")}</Button>}
         {s && <Button size="sm" variant="ghost" onClick={() => setDialog({ edit: s.session })} aria-label={t("ses.edit")} title={t("ses.edit")}><Pencil /></Button>}
         <Button size="sm" variant="subtle" onClick={() => setDialog({})}><Plus />{t("ses.add")}</Button>
       </div>
       <SessionDialog open={!!dialog} edit={dialog?.edit} copy={dialog?.copy} current={s?.session} onClose={() => setDialog(null)} />
+      <SessionHallsDialog session={hallsOf} onClose={() => setHallsOf(null)} />
     </Card>
   );
 }
@@ -97,6 +102,9 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
   const [note, setNote] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [hallIds, setHallIds] = useState<number[]>([]);
+  const halls = useHalls(open);
+  const saveHalls = useSaveHalls();
   const [copyIt, setCopyIt] = useState(false);
   const [busy, setBusy] = useState(false);
   const label = useSessionLabel();
@@ -104,7 +112,8 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
 
   useEffect(() => {
     if (!open) return;
-    if (edit) { setDay(edit.day || today()); setPeriod(edit.period); setNote(edit.note); setStart(edit.start_time); setEnd(edit.end_time); return; }
+    if (edit) { setDay(edit.day || today()); setPeriod(edit.period); setNote(edit.note); setStart(edit.start_time); setEnd(edit.end_time); setHallIds(edit.hall_ids); return; }
+    setHallIds(copy ? copy.hall_ids : []);
     const base = from;
     if (base?.day && base.end_time) {
       // with hours: the next session the same day, right after this one and as long
@@ -123,8 +132,10 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
     setBusy(true);
     try {
       const hours = { start_time: start, end_time: start ? end : "" };
-      if (edit) await api.sessions.update(edit.id, { day, period, note, ...hours });
-      else await api.sessions.create({ day, period, note, ...hours, copy_from: copyIt && from ? from.id : null });
+      if (edit) {
+        await api.sessions.update(edit.id, { day, period, note, ...hours });
+        await saveHalls(edit, hallIds, false);
+      } else await api.sessions.create({ day, period, note, ...hours, hall_ids: hallIds, copy_from: copyIt && from ? from.id : null });
       dataChanged();
       onClose();
     } catch (e) { toast.error(errorText(t, e)); } finally { setBusy(false); }
@@ -132,7 +143,7 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
 
   return (
     <Dialog open={open} onClose={onClose} title={edit ? t("ses.edit") : t("ses.add")} description={edit ? undefined : t("ses.addBody")}
-      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} onClick={save}>{edit ? t("save") : <><Plus />{t("ses.add")}</>}</Button></>}>
+      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={noneOf(halls, hallIds)} onClick={save}>{edit ? t("save") : <><Plus />{t("ses.add")}</>}</Button></>}>
       <div className="grid gap-4">
         <Field label={t("ses.day")}><DateField value={day} onChange={setDay} /></Field>
         <Field label={t("ses.period")}>
@@ -151,6 +162,9 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
             <TimeInput label={t("ses.to")} value={end} disabled={!start} onChange={setEnd} />
             {start && <Button size="iconSm" variant="ghost" aria-label={t("ses.clearHours")} title={t("ses.clearHours")} onClick={() => { setStart(""); setEnd(""); }}><X /></Button>}
           </div>
+        </Field>
+        <Field label={t("ses.halls")} hint={noneOf(halls, hallIds) ? <span className="text-danger">{t("ses.pickSome")}</span> : t("ses.hallsHint")}>
+          <HallPicker halls={halls} value={hallIds} onChange={setHallIds} />
         </Field>
         <Field label={<>{t("ses.note")} <span className="font-normal text-muted">({t("optional")})</span></>}>
           {(i) => <Input id={i} value={note} placeholder={t("ses.notePh")} onChange={(e) => setNote(e.target.value)} />}
@@ -172,5 +186,56 @@ function TimeInput({ label, value, onChange, disabled }: { label: string; value:
       <input type="time" step={300} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
         className="tabular h-9 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none" />
     </label>
+  );
+}
+
+const noneOf = (halls: Hall[] | null, ids: number[]) =>
+  !!halls && ids.length > 0 && !halls.some((h) => h.active && h.location_active && ids.includes(h.id));
+
+function useHalls(open: boolean) {
+  const [halls, setHalls] = useState<Hall[] | null>(null);
+  useEffect(() => { if (open) { setHalls(null); api.halls.list().then(setHalls).catch(() => setHalls([])); } }, [open]);
+  return halls;
+}
+
+/** Save a session's halls; invigilators freed from halls taken out can be put back with undo. */
+function useSaveHalls() {
+  const { t } = useI18n();
+  const toast = useToast();
+  return async (x: Session, ids: number[], announce = true) => {
+    if ([...x.hall_ids].sort().join() === [...ids].sort().join()) return;
+    const r = await api.sessions.update(x.id, { hall_ids: ids });
+    dataChanged();
+    const previous: Assignment[] = r.previous ?? [];
+    if (previous.length) {
+      toast.success(t("ses.freed", { n: previous.length }), {
+        label: t("undo"), run: async () => { await api.sessions.update(x.id, { hall_ids: x.hall_ids }); await api.dist.restore(previous); dataChanged(); },
+      });
+    } else if (announce) toast.success(t("ses.hallsSaved"));
+  };
+}
+
+/** Only the halls of one session: a list to click through. */
+export function SessionHallsDialog({ session, onClose }: { session: Session | null; onClose: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const label = useSessionLabel();
+  const halls = useHalls(!!session);
+  const saveHalls = useSaveHalls();
+  const [ids, setIds] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (session) setIds(session.hall_ids); }, [session]);
+  const save = async () => {
+    if (!session) return;
+    setBusy(true);
+    try { await saveHalls(session, ids); onClose(); } catch (e) { toast.error(errorText(t, e)); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={!!session} onClose={onClose} title={t("ses.hallsTitle")}
+      description={session ? <>{label(session, true)}<br />{t("ses.hallsBody")}</> : undefined}
+      footer={<><Button onClick={onClose}>{t("cancel")}</Button><Button variant="primary" loading={busy} disabled={noneOf(halls, ids)} onClick={save}>{t("save")}</Button></>}>
+      <HallPicker halls={halls} value={ids} onChange={setIds} />
+      {noneOf(halls, ids) && <p className="mt-2 text-[12px] text-danger">{t("ses.pickSome")}</p>}
+    </Dialog>
   );
 }

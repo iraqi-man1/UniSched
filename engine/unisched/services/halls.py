@@ -5,6 +5,7 @@ stage (first, second…), a subject, or a specialty, plus its seat count.
 """
 from __future__ import annotations
 
+from . import sessions
 from .errors import ServiceError
 
 KINDS = ("stage", "subject", "specialty", "empty")
@@ -28,7 +29,8 @@ def _proctors(ctx, hall_id: int) -> list[dict]:
 def _full(ctx, hall: dict) -> dict:
     hall["active"] = bool(hall["active"])
     hall["location_active"] = bool(hall["location_active"])
-    hall["live"] = hall["active"] and hall["location_active"]  # takes part in the exam
+    hall["in_session"] = bool(hall["in_session"])  # the open session uses it
+    hall["live"] = hall["active"] and hall["location_active"] and hall["in_session"]  # takes part in the exam
     hall["rows"] = _rows(ctx, hall["id"])
     hall["proctors"] = _proctors(ctx, hall["id"])
     for p in hall["proctors"]:
@@ -91,7 +93,8 @@ def _clean(data: dict, partial: bool = False) -> dict:
     return d
 
 
-HALL_SQL = """SELECT h.*, l.name AS location_name, COALESCE(l.active, 1) AS location_active FROM halls h
+HALL_SQL = f"""SELECT h.*, l.name AS location_name, COALESCE(l.active, 1) AS location_active,
+           {sessions.IN_SESSION} AS in_session FROM halls h
                LEFT JOIN locations l ON l.id = h.location_id"""
 
 

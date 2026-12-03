@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Accessibility, Building2, Clock, Crown, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, Undo2, UserPlus, UserX, X } from "lucide-react";
+import { Accessibility, Building2, Clock, Crown, DoorClosed, DoorOpen, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, Undo2, UserPlus, UserX, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
@@ -17,7 +17,8 @@ import { useToast } from "../components/ui/toast";
 import { useContextMenu } from "../components/ui/contextmenu";
 import { Celebrate, CountUp, EmptyState, Skeleton } from "../components/ui/misc";
 import { SeatMap, useLabelColors } from "./Halls";
-import { SessionBar } from "../components/SessionBar";
+import { SessionBar, SessionHallsDialog } from "../components/SessionBar";
+import type { Session } from "../lib/types";
 
 type Filter = "all" | "open" | "full";
 
@@ -28,6 +29,7 @@ export default function DistributionPage({ id }: { id?: string }) {
   const menu = useContextMenu();
   const halls = useAsync(() => api.halls.list());
   const summary = useAsync(() => api.dist.summary());
+  const [hallsOf, setHallsOf] = useState<Session | null>(null);
   const free = useAsync(() => api.dist.candidates());
   const staffAll = useAsync(() => api.staff.list({ status: "exempt" }));
   const locs = useAsync(() => api.locations.list());
@@ -151,6 +153,7 @@ export default function DistributionPage({ id }: { id?: string }) {
       </>} />
 
       <SessionBar className="mb-4" />
+      <SessionHallsDialog session={hallsOf} onClose={() => setHallsOf(null)} />
 
       {loading ? <Skeleton className="h-96" /> : !all.length ? (
         <Card><EmptyState icon={<Building2 />} title={every.length ? t("dist.noLiveHalls") : t("dist.noHalls")} body={every.length ? t("dist.noLiveHallsBody") : t("dist.noHallsBody")} action={<Button variant="primary" onClick={() => navigate("halls")}><Plus />{t("halls.addHalls")}</Button>} /></Card>
@@ -169,6 +172,12 @@ export default function DistributionPage({ id }: { id?: string }) {
             <div className="u-rise mb-4 flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-[13px] text-muted">
               <DoorClosed className="size-4" />{t("dist.inactiveNote", { n: s.inactive_halls })}
               <button className="ms-auto text-accent hover:underline" onClick={() => navigate("halls")}>{t("dist.manageHalls")}</button>
+            </div>
+          )}
+          {s.outside_session > 0 && (
+            <div className="u-rise mb-4 flex items-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-[13px] text-muted">
+              <DoorOpen className="size-4" />{t("dist.sessionHalls", { n: s.halls_on - s.outside_session, of: s.halls_on })}
+              <button className="ms-auto text-accent hover:underline" onClick={async () => setHallsOf((await api.sessions.state()).session)}>{t("dist.pickHalls")}</button>
             </div>
           )}
           {s.shortfall > 0 && (

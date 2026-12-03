@@ -36,7 +36,9 @@ export interface Hall {
   /** switched on for this exam */
   active: boolean;
   location_active: boolean;
-  /** takes part in the exam: the hall and its location are both on */
+  /** the open session uses it */
+  in_session: boolean;
+  /** takes part in the exam: the hall and its location are on, and the open session uses it */
   live: boolean;
 }
 
@@ -49,6 +51,8 @@ export interface Location {
 export interface DistSummary {
   needed: number; filled: number; open: number; available: number; free: number;
   incomplete_halls: number; inactive_halls: number; shortfall: number;
+  /** switched on, but the open session does not use them */
+  outside_session: number; halls_on: number;
 }
 
 export interface DistRules { strict_specialty: boolean }
@@ -118,7 +122,11 @@ export interface SearchHit { type: "staff" | "hall"; id: number; title: string; 
 
 export type Period = "morning" | "evening";
 export interface Session { id: number; exam_id: number; day: string; period: Period; note: string;
-  start_time: string; end_time: string; current: boolean; filled: number; absences: number }
+  start_time: string; end_time: string; current: boolean; filled: number; absences: number;
+  /** the halls it uses; empty: all of them */
+  hall_ids: number[];
+  /** places in the halls it uses */
+  needed: number }
 export interface Exam { id: number; name: string; notes: string }
 export interface SessionState { session: Session; sessions: Session[]; exam: Exam; needed: number }
 export interface ExamInfo extends Exam {

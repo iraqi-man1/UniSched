@@ -68,9 +68,9 @@ export default function ExamsPage() {
                     <div className="truncate text-[12px] text-muted">{t(periodKey(x.period))}{x.start_time && <> · <span dir="ltr" className="tabular">{hoursText(x)}</span></>}{x.note && ` · ${x.note}`}</div>
                   </div>
                   <div className="hidden w-36 sm:block">
-                    <div className="mb-1 flex justify-between text-[11.5px] text-muted"><span>{t("ses.filled")}</span><span dir="ltr" className="tabular">{x.filled}/{s.needed}</span></div>
+                    <div className="mb-1 flex justify-between text-[11.5px] text-muted"><span>{t("ses.filled")}</span><span dir="ltr" className="tabular">{x.filled}/{x.needed}</span></div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-surface-2">
-                      <div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${s.needed ? Math.min(100, (x.filled / s.needed) * 100) : 0}%` }} />
+                      <div className="h-full rounded-full bg-brand transition-[width] duration-500" style={{ width: `${x.needed ? Math.min(100, (x.filled / x.needed) * 100) : 0}%` }} />
                     </div>
                   </div>
                   {x.absences > 0 && <Badge tone="warning">{t("ses.absentN", { n: x.absences })}</Badge>}

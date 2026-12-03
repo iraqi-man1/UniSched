@@ -478,3 +478,34 @@ def test_several_sessions_in_a_morning_with_hours(d):
     assert e.value.code == "time_clash"
     assert all(c["clash"] == "11:00-12:30" for c in call(d, "dist.candidates") if c["id"] in on2)
     assert [s["start_time"] for s in call(d, "sessions.list")] == ["09:00", "11:00", "12:00"]
+
+
+def test_each_session_uses_its_own_halls(d):
+    a, b, ids = _setup_two_halls(d)
+    first = call(d, "sessions.state")["session"]["id"]
+    call(d, "dist.auto", seed=1)
+    assert call(d, "dist.summary")["needed"] == 4
+    # the second shift uses hall A only
+    s2 = call(d, "sessions.create", day="2026-12-06", period="morning", start_time="11:00", hall_ids=[a["id"]])
+    assert s2["session"]["hall_ids"] == [a["id"]]
+    sm = call(d, "dist.summary")
+    assert sm["needed"] == 2 and sm["outside_session"] == 1 and sm["inactive_halls"] == 0
+    call(d, "dist.auto", seed=2)
+    live = {h["name"]: len(h["proctors"]) for h in call(d, "halls.list") if h["live"]}
+    assert live == {"A": 2}
+    with pytest.raises(ServiceError) as e:
+        call(d, "dist.assign", hall_id=b["id"], staff_id=ids[5])
+    assert e.value.code == "hall_inactive"
+    # back in the first session every hall is used, and its distribution is intact
+    call(d, "sessions.open", id=first)
+    assert call(d, "dist.summary")["filled"] == 4
+    # taking B out of the open session frees its invigilators, for undo
+    r = call(d, "sessions.update", id=first, hall_ids=[a["id"]])
+    assert r["freed"] == 2 and {p["hall_id"] for p in r["previous"]} == {b["id"]}
+    assert call(d, "dist.summary")["filled"] == 2
+    # picking every hall is the same as none: all halls
+    r = call(d, "sessions.update", id=first, hall_ids=[a["id"], b["id"]])
+    assert r["session"]["hall_ids"] == [] and call(d, "dist.summary")["needed"] == 4
+    # a copy keeps the halls of the session it copies
+    c = call(d, "sessions.create", day="2026-12-07", period="evening", copy_from=s2["session"]["id"])
+    assert c["session"]["hall_ids"] == [a["id"]] and c["session"]["filled"] == 2
