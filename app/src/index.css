@@ -22,17 +22,17 @@
   --canvas: #dde1e7;
   --accent: #2e7d57; --accent-hover: #276b4a; --accent-strong: #1f5a3d; --accent-soft: #e3f1e9;
   --accent-on-dark: #7fd0a4; --accent-fg: #ffffff;
-  /* solid fills (primary buttons, switches, checkboxes): deeper than the accent so they sit calmly next to the dark bar */
-  --brand: #22654a; --brand-hover: #1c5640; --brand-fg: #ffffff;
+  /* solid fills (switches, checkboxes, bars) use the same colours as the primary button */
+  --brand: var(--accent); --brand-hover: var(--accent-hover); --brand-fg: var(--accent-fg);
   --scroll: #c3c8d1; --scroll-hover: #9aa1ad;
   --ease-out: cubic-bezier(.22, 1, .36, 1);
   --ease-spring: cubic-bezier(.34, 1.4, .64, 1);
   --page-pad: 1.5rem; --row-pad: .625rem;
   color-scheme: light;
 }
-[data-accent="blue"] { --brand: #2a5799; --brand-hover: #234a83; --accent: #2b5fb3; --accent-hover: #244f96; --accent-strong: #1c4180; --accent-soft: #e5ecf8; --accent-on-dark: #8db4f2; }
-[data-accent="orange"] { --brand: #a9550f; --brand-hover: #91480c; --accent: #c25e10; --accent-hover: #a84f0b; --accent-strong: #8a4108; --accent-soft: #fbeadb; --accent-on-dark: #f5a866; }
-[data-accent="graphite"] { --brand: #434b59; --brand-hover: #373e4a; --accent: #4a5363; --accent-hover: #3c4451; --accent-strong: #2c323c; --accent-soft: #e7e9ed; --accent-on-dark: #c3cad6; }
+[data-accent="blue"] { --accent: #2b5fb3; --accent-hover: #244f96; --accent-strong: #1c4180; --accent-soft: #e5ecf8; --accent-on-dark: #8db4f2; }
+[data-accent="orange"] { --accent: #c25e10; --accent-hover: #a84f0b; --accent-strong: #8a4108; --accent-soft: #fbeadb; --accent-on-dark: #f5a866; }
+[data-accent="graphite"] { --accent: #4a5363; --accent-hover: #3c4451; --accent-strong: #2c323c; --accent-soft: #e7e9ed; --accent-on-dark: #c3cad6; }
 
 [data-theme="dark"] {
   --bg: #11141a; --surface: #181c23; --surface-2: #1f242d;
@@ -45,13 +45,12 @@
   --canvas: #0a0c10;
   --accent: #6cc596; --accent-hover: #84d3a9; --accent-strong: #a3e0bf; --accent-soft: #173226; --accent-fg: #0b1d13;
   --accent-on-dark: #6cc596;
-  --brand: #2b6a4b; --brand-hover: #327755; --brand-fg: #f2f7f4;
   --scroll: #3a414d; --scroll-hover: #545d6b;
   color-scheme: dark;
 }
-[data-theme="dark"][data-accent="blue"] { --brand: #2e5690; --brand-hover: #36619f; --accent: #7ba7ee; --accent-hover: #95b9f2; --accent-strong: #b4cdf6; --accent-soft: #19283f; --accent-fg: #0b1526; --accent-on-dark: #7ba7ee; }
-[data-theme="dark"][data-accent="orange"] { --brand: #94501a; --brand-hover: #a35b20; --accent: #f0a35e; --accent-hover: #f4b67d; --accent-strong: #f8cba1; --accent-soft: #3a2614; --accent-fg: #231205; --accent-on-dark: #f0a35e; }
-[data-theme="dark"][data-accent="graphite"] { --brand: #4a5260; --brand-hover: #555e6d; --accent: #b7bfcc; --accent-hover: #c9cfda; --accent-strong: #dde1e8; --accent-soft: #262b34; --accent-fg: #12151a; --accent-on-dark: #b7bfcc; }
+[data-theme="dark"][data-accent="blue"] { --accent: #7ba7ee; --accent-hover: #95b9f2; --accent-strong: #b4cdf6; --accent-soft: #19283f; --accent-fg: #0b1526; --accent-on-dark: #7ba7ee; }
+[data-theme="dark"][data-accent="orange"] { --accent: #f0a35e; --accent-hover: #f4b67d; --accent-strong: #f8cba1; --accent-soft: #3a2614; --accent-fg: #231205; --accent-on-dark: #f0a35e; }
+[data-theme="dark"][data-accent="graphite"] { --accent: #b7bfcc; --accent-hover: #c9cfda; --accent-strong: #dde1e8; --accent-soft: #262b34; --accent-fg: #12151a; --accent-on-dark: #b7bfcc; }
 
 [data-navtone="light"] {
   --sidebar: #f3f4f6; --sidebar-2: #e3e6eb; --sidebar-fg: #374151; --sidebar-muted: #6b7280; --sidebar-strong: #111827;
@@ -113,7 +112,8 @@ body {
 ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 button, input, textarea { font: inherit; color: inherit; }
 button { cursor: default; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* in the base layer so a component can turn it off with outline-none (e.g. the search box) */
+@layer base { :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } }
 .tabular { font-variant-numeric: tabular-nums; }
 .select-none-chrome { user-select: none; -webkit-user-select: none; }
 

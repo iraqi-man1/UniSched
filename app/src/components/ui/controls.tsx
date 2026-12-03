@@ -54,7 +54,7 @@ export function Segmented<T extends string>({ value, onChange, options, size = "
           onClick={() => onChange(o.value)}
           className={cn(
             "relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-[5px] px-3 font-medium transition-colors [&_svg]:size-3.5",
-            size === "sm" ? "h-7 text-xs" : "h-8 text-[13px]",
+            size === "sm" ? "h-7 text-xs" : "h-[30px] text-[13px]",  // md: 36px in all, like an input
             value === o.value ? "text-fg" : "text-muted hover:text-fg",
           )}
         >

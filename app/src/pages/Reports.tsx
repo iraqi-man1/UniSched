@@ -125,7 +125,7 @@ export default function ReportsPage() {
 
           <Card className="overflow-hidden">
             <div className="border-b border-border p-2">
-              <Segmented<Tab> className="w-full [&>button]:flex-1" value={tab} onChange={setTab} options={[
+              <Segmented<Tab> className="w-full [&>button]:flex-1 [&>button]:justify-center" value={tab} onChange={setTab} options={[
                 { value: "branding", label: t("rep.branding") }, { value: "content", label: t("rep.content") },
                 { value: "signatures", label: t("rep.signatures") }, { value: "layout", label: t("rep.layout") },
               ]} />
@@ -133,20 +133,28 @@ export default function ReportsPage() {
             {!s ? <div className="grid gap-3 p-5"><Skeleton className="h-9" /><Skeleton className="h-9" /><Skeleton className="h-24" /></div> : (
               <div key={tab} className="u-swap grid gap-5 p-5">
                 {tab === "branding" && <>
-                  <div className="grid grid-cols-2 gap-3">
+                  {/* the two logo boxes share rows, so their labels, boxes and notes line up */}
+                  <div className="grid grid-cols-2 grid-rows-[auto_7rem_auto] gap-x-3 gap-y-1.5">
                     {(["logo", "logo2"] as const).map((slot) => (
-                      <div key={slot} className="grid gap-2">
+                      <div key={slot} className="row-span-3 grid grid-rows-subgrid">
                         <span className="text-[13px] font-medium">{t(slot === "logo" ? "rep.logo" : "rep.logo2")}</span>
                         <button onClick={() => setLogo(slot)} className="u-press grid h-28 place-items-center overflow-hidden rounded-lg border-2 border-dashed border-border-strong/70 bg-surface-2/50 hover:border-accent">
                           {s.logos[slot] ? <img src={s.logos[slot]} alt="" className="max-h-24 max-w-[90%] object-contain" /> : (
                             <span className="grid justify-items-center gap-1 text-[12px] text-muted"><ImagePlus className="size-6" />{t("rep.chooseImage")}</span>
                           )}
                         </button>
-                        {s.logos[slot] ? <Button size="sm" variant="ghost" onClick={() => removeLogo(slot)}><Trash2 />{t("rep.removeLogo")}</Button>
-                          : <p className="text-[11.5px] text-muted">{t(slot === "logo" ? "rep.logoHint" : "rep.logo2Hint")}</p>}
+                        <div className="min-h-8">
+                          {s.logos[slot] ? <Button size="sm" variant="ghost" className="-ms-3" onClick={() => removeLogo(slot)}><Trash2 />{t("rep.removeLogo")}</Button>
+                            : <p className="text-xs text-muted">{t(slot === "logo" ? "rep.logoHint" : "rep.logo2Hint")}</p>}
+                        </div>
                       </div>
                     ))}
                   </div>
+                  <Field label={t("rep.logoPosition")} hint={t("rep.logoPositionHint")}>
+                    <Segmented<ReportSettings["logo_position"]> className="w-full [&>button]:flex-1 [&>button]:justify-center" value={s.logo_position} onChange={(v) => update({ logo_position: v })} options={[
+                      { value: "right", label: t("rep.posRight") }, { value: "center", label: t("rep.posCenter") }, { value: "left", label: t("rep.posLeft") },
+                    ]} />
+                  </Field>
                   <Lines label={t("rep.headerStart")} hint={t("rep.headerStartHint")} value={s.header_right} onChange={(v) => update({ header_right: v })} />
                   <Lines label={t("rep.headerEnd")} hint={t("rep.headerEndHint")} value={s.header_left} onChange={(v) => update({ header_left: v })} />
                 </>}
@@ -168,34 +176,34 @@ export default function ReportsPage() {
 
                 {tab === "signatures" && <>
                   {s.signatures.map((g, i) => (
-                    <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                    <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
                       <Field label={i === 0 ? t("rep.sigTitle") : undefined}>{(id) => <Input id={id} value={g.title} onChange={(e) => update({ signatures: s.signatures.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)) })} />}</Field>
                       <Field label={i === 0 ? t("rep.sigName") : undefined}>{(id) => <Input id={id} value={g.name} onChange={(e) => update({ signatures: s.signatures.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />}</Field>
                       <Button size="icon" variant="ghost" aria-label={t("remove")} onClick={() => update({ signatures: s.signatures.filter((_, j) => j !== i) })}><Minus /></Button>
                     </div>
                   ))}
-                  <Button variant="subtle" disabled={s.signatures.length >= 5} onClick={() => update({ signatures: [...s.signatures, { title: "", name: "" }] })}><Plus />{t("rep.addSignature")}</Button>
+                  <Button variant="subtle" className="justify-self-start" disabled={s.signatures.length >= 5} onClick={() => update({ signatures: [...s.signatures, { title: "", name: "" }] })}><Plus />{t("rep.addSignature")}</Button>
                 </>}
 
                 {tab === "layout" && <>
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-5">
                     <Field label={t("rep.orientation")}>
-                      <Segmented value={s.orientation} onChange={(v) => update({ orientation: v })} options={[{ value: "portrait", label: t("rep.portrait") }, { value: "landscape", label: t("rep.landscape") }]} />
+                      <Segmented className="w-full [&>button]:flex-1 [&>button]:justify-center" value={s.orientation} onChange={(v) => update({ orientation: v })} options={[{ value: "portrait", label: t("rep.portrait") }, { value: "landscape", label: t("rep.landscape") }]} />
                     </Field>
                     <Field label={t("rep.lang")}>
-                      <Segmented value={s.lang} onChange={(v) => update({ lang: v })} options={[{ value: "ar", label: "العربية" }, { value: "en", label: "English" }]} />
+                      <Segmented className="w-full [&>button]:flex-1 [&>button]:justify-center" value={s.lang} onChange={(v) => update({ lang: v })} options={[{ value: "ar", label: "العربية" }, { value: "en", label: "English" }]} />
                     </Field>
-                    <Field label={t("rep.fontSize")}><NumberField value={s.font_size} onChange={(v) => update({ font_size: v })} min={8} max={14} /></Field>
+                    <Field label={t("rep.fontSize")}><NumberField className="w-full justify-between" value={s.font_size} onChange={(v) => update({ font_size: v })} min={8} max={14} /></Field>
                     <Field label={t("rep.color")}>
-                      <div className="flex h-9 items-center gap-1.5">
+                      <div role="radiogroup" className="flex h-9 items-center justify-between rounded-md border border-border bg-surface-2 px-2">
                         {COLORS.map((c) => (
-                          <button key={c} aria-label={c} onClick={() => update({ accent: c })}
-                            className={cn("u-press size-7 rounded-full border-2", s.accent === c ? "border-fg" : "border-transparent")} style={{ background: c }} />
+                          <button key={c} role="radio" aria-checked={s.accent === c} aria-label={c} onClick={() => update({ accent: c })}
+                            className={cn("u-press size-5 rounded-full ring-offset-2 ring-offset-surface-2 transition-shadow", s.accent === c ? "ring-2 ring-fg" : "hover:ring-2 hover:ring-border-strong")} style={{ background: c }} />
                         ))}
                       </div>
                     </Field>
                   </div>
-                  <div className="grid gap-3.5">
+                  <div className="grid gap-3 border-t border-border pt-5">
                     <Switch checked={s.group_by_location} onChange={(v) => update({ group_by_location: v })} label={t("rep.groupByLocation")} />
                     <Switch checked={s.show_structure} onChange={(v) => update({ show_structure: v })} label={t("rep.showStructure")} />
                     <Switch checked={s.show_seats} onChange={(v) => update({ show_seats: v })} label={t("rep.showSeats")} />
@@ -203,7 +211,7 @@ export default function ReportsPage() {
                     <Switch checked={s.sign_column} onChange={(v) => update({ sign_column: v })} label={t("rep.signColumn")} />
                     <Switch checked={s.page_numbers} onChange={(v) => update({ page_numbers: v })} label={t("rep.pageNumbers")} />
                   </div>
-                  <Button variant="ghost" className="justify-self-start text-muted" onClick={async () => {
+                  <Button variant="ghost" className="-ms-4 justify-self-start text-muted" onClick={async () => {
                     if (!(await confirm({ title: t("rep.resetAll"), body: t("rep.resetConfirm"), confirm: t("reset") }))) return;
                     setS(await api.reports.reset());
                   }}><RotateCcw />{t("rep.resetAll")}</Button>
@@ -250,12 +258,12 @@ function Lines({ label, hint, value, onChange }: { label: string; hint: string; 
     <div className="grid gap-1.5">
       <span className="text-[13px] font-medium">{label}</span>
       {value.map((line, i) => (
-        <div key={i} className="flex gap-1.5">
+        <div key={i} className="flex gap-2">
           <Input value={line} placeholder={i === 0 ? hint : ""} onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))} />
           <Button size="icon" variant="ghost" aria-label={t("remove")} onClick={() => onChange(value.filter((_, j) => j !== i))}><Minus /></Button>
         </div>
       ))}
-      <Button size="sm" variant="ghost" className="justify-self-start text-accent" disabled={value.length >= 6} onClick={() => onChange([...value, ""])}><Plus />{t("rep.addLine")}</Button>
+      <Button size="sm" variant="ghost" className="-ms-3 justify-self-start text-accent-strong dark:text-accent" disabled={value.length >= 6} onClick={() => onChange([...value, ""])}><Plus />{t("rep.addLine")}</Button>
     </div>
   );
 }

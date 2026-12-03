@@ -33,8 +33,8 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
-    "publisher": "Eng. Ali Ahmed Ali",
-    "copyright": "© Eng. Ali Ahmed Ali",
+    "publisher": "UniSched",
+    "copyright": "© UniSched",
     "category": "Education",
     "shortDescription": "Exam halls and invigilators",
     "longDescription": "UniSched organises exam locations, halls and their seating rows, the invigilators and who is exempt, and prints the distribution as PDF or Word.",

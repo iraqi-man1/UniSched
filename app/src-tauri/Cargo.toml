@@ -2,7 +2,7 @@
 name = "unisched"
 version = "0.2.0"
 description = "UniSched: exam halls and invigilators"
-authors = ["Eng. Ali Ahmed Ali"]
+authors = ["UniSched"]
 edition = "2021"
 
 [lib]

@@ -35,7 +35,7 @@ UniSched builds the invigilation plan for an exam session. You enter the departm
 | | |
 |:-:|:-:|
 | <img src="docs/assets/screenshots/halls.png" width="100%"><br>**Places and halls:** each place holds its halls, with floor and invigilator count | <img src="docs/assets/screenshots/hall-editor.png" width="100%"><br>**Seating structure:** each row is a stage, subject or specialty |
-| <img src="docs/assets/screenshots/staff.png" width="100%"><br>**Staff:** role, specialty, exempt in one click | <img src="docs/assets/screenshots/ground-floor.png" width="100%"><br>**Ground floor only:** pregnant staff are placed only in ground-floor halls |
+| <img src="docs/assets/screenshots/staff.png" width="100%"><br>**Staff:** role, specialty, exempt in one click | <img src="docs/assets/screenshots/ground-floor.png" width="100%"><br>**Ground floor only:** for anyone who can't use the stairs |
 | <img src="docs/assets/screenshots/reports.png" width="100%"><br>**Print and export:** your logo, headers and signatures, with a live preview | <img src="docs/assets/screenshots/dark-english.png" width="100%"><br>**Dark theme, English and side bar** |
 
 ## 📝 What you can do
@@ -44,7 +44,7 @@ UniSched builds the invigilation plan for an exam session. You enter the departm
 |---|---|
 | **Staff** | Add people with a role: head of department, rapporteur, employee or teacher. Add a specialty and phone. Paste a whole list from Excel. |
 | **Exempt** | Exempt a person with one switch, with an optional reason. Exempt people never appear in any distribution choice, and exempting someone removes them from their hall. |
-| **Ground floor only** | Mark a person "حامل" (pregnant). She is then placed only in ground-floor halls, both by hand and by auto-distribution. |
+| **Ground floor only** | Mark a person "طابق أرضي فقط" when stairs are hard for them, for example pregnancy or a disability. They are then placed only in ground-floor halls, both by hand and by auto-distribution. |
 | **Places** | Group halls by place, e.g. "البناية الجديدة" or "فوق النادي". Move halls between places. Switch a place or a single hall on or off for an exam: halls that are off are not distributed or printed. |
 | **Halls** | Add many halls at once. Set each hall's floor (ground, first, second…) and how many invigilators it needs. Duplicate and reorder halls. |
 | **Seating rows** | Each row is a stage, subject, specialty or an empty row, with its seat count. A live seat map shows the result. You can copy one structure to other halls. |
@@ -140,7 +140,7 @@ docs/                guide, architecture, roadmap, research
 
 - تُدخل الملاك وصفة كل شخص: رئيس قسم، مقرر قسم، موظف، تدريسي.
 - تؤشّر المعفيين، وهؤلاء لا يظهرون أبداً في التوزيع.
-- تؤشّر الحوامل، وهؤلاء يُوزَّعن على قاعات الطابق الأرضي فقط.
+- تؤشّر «طابق أرضي فقط» لمن يصعب عليه صعود الدرج، فيُوزَّع على قاعات الطابق الأرضي فقط.
 - تُضيف المواقع (مثل البناية الجديدة أو فوق النادي) وقاعاتها، مع طابق كل قاعة وتركيب صفوفها: مرحلة أو مادة أو اختصاص.
 - يوزّع البرنامج المراقبين تلقائياً أو بالسحب والإفلات، بدون تكرار.
 - تطبع ملف PDF أو Word قابلاً للتعديل، فيه شعارك وترويستك وتواقيعك.
@@ -148,7 +148,3 @@ docs/                guide, architecture, roadmap, research
 التفاصيل في [README.ar.md](README.ar.md).
 
 </details>
-
----
-
-<p align="center">Designed and built by <b>Ali Ahmed</b> · Computer engineer from Iraq<br><sub>Designed by Eng. Ali Ahmed Ali</sub></p>

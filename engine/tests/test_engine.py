@@ -213,6 +213,21 @@ def test_reports_pdf_docx_preview_logo(d, tmp_path):
     assert e.value.code == "bad_image"
 
 
+def test_logo_position(d, tmp_path):
+    call(d, "demo.load")
+    png = base64.b64encode(_tiny_png()).decode()
+    call(d, "reports.setLogo", slot="logo", data="data:image/png;base64," + png)
+    for pos in ("right", "left", "center"):
+        assert call(d, "reports.saveSettings", settings={"logo_position": pos})["logo_position"] == pos
+        for lang in ("ar", "en"):
+            call(d, "reports.saveSettings", settings={"lang": lang})
+            assert call(d, "reports.export", kind="distribution", format="pdf")["bytes"] > 1000
+            raw = base64.b64decode(call(d, "reports.export", kind="distribution", format="docx")["base64"])
+            assert raw[:2] == b"PK"
+    with pytest.raises(ServiceError):
+        call(d, "reports.saveSettings", settings={"logo_position": "top"})
+
+
 def test_backup_restore(d, tmp_path):
     call(d, "staff.create", data={"name": "باقٍ"})
     b = call(d, "data.backup", path=str(tmp_path / "b.unisched"))

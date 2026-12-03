@@ -42,7 +42,7 @@ Migrations are applied in order using `PRAGMA user_version`.
 ## Rules the engine guarantees (`services/distribution.py`)
 
 1. An exempt person is never assigned. Marking someone exempt removes them from their hall.
-2. A ground-floor-only person (pregnant) is assigned only to halls on floor 0:
+2. A ground-floor-only person (for example pregnancy or a disability) is assigned only to halls on floor 0:
    - Manual `assign` refuses an upstairs hall with `ground_only`.
    - `auto` fills ground-floor slots with these people first.
    - A swap never moves them upstairs.

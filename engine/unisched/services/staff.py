@@ -191,7 +191,7 @@ def import_rows(ctx, rows: list[dict]) -> dict:
             role = role_words.get(str(raw.get("role", "")).strip(), "teacher")
         exempt_raw = str(raw.get("exempt", "")).strip().lower()
         exempt = exempt_raw in ("1", "true", "yes", "نعم", "معفي", "معفى", "x", "✓")
-        ground = str(raw.get("ground_only", "")).strip().lower() in ("1", "true", "yes", "نعم", "حامل", "x", "✓")
+        ground = str(raw.get("ground_only", "")).strip().lower() in ("1", "true", "yes", "نعم", "حامل", "أرضي", "طابق أرضي", "طابق أرضي فقط", "ground", "x", "✓")
         try:
             create(ctx, {"name": name, "role": role, "specialty": raw.get("specialty", ""),
                          "exempt": exempt, "ground_only": ground, "phone": raw.get("phone", "")})

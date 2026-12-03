@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Baby, ClipboardPaste, Pencil, Plus, Search, ShieldCheck, ShieldOff, Trash2, UserPlus, Users } from "lucide-react";
+import { Accessibility, ClipboardPaste, Pencil, Plus, Search, ShieldCheck, ShieldOff, Trash2, UserPlus, Users } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, useI18n, type Key } from "../lib/i18n";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
@@ -137,7 +137,7 @@ export default function StaffPage({ id }: { id?: string }) {
                     <td style={{ paddingBlock: "var(--row-pad)" }}><Checkbox checked={sel.has(s.id)} onChange={() => toggle(s.id)} /></td>
                     <td className={cn("font-medium", s.exempt && "text-muted line-through decoration-muted/50")}>
                       <span className="inline-flex items-center gap-2">{s.name}
-                        {s.ground_only && <Badge tone="warning" title={t("staff.groundOnly")}><Baby />{t("staff.groundOnlyShort")}</Badge>}
+                        {s.ground_only && <Badge tone="warning" title={t("staff.groundOnly")}><Accessibility />{t("staff.groundOnlyShort")}</Badge>}
                       </span>
                     </td>
                     <td><Badge tone={s.role === "head" ? "accent" : s.role === "rapporteur" ? "warning" : "neutral"}>{t(`role.${s.role}` as Key)}</Badge></td>
@@ -265,7 +265,7 @@ function ImportDialog({ open, onClose }: { open: boolean; onClose: () => void })
     const parts = l.split(/\t|,|،/).map((x) => x.trim());
     const r = ROLE_WORDS[parts[1]?.toLowerCase?.() ?? ""] ?? ROLE_WORDS[parts[1] ?? ""];
     return { name: parts[0], role: r ?? role, specialty: r ? parts[2] ?? "" : parts[1] ?? "", exempt: (r ? parts[3] : parts[2]) ?? "",
-      ground_only: parts.slice(1).some((x) => x === "حامل") ? "1" : "" };
+      ground_only: parts.slice(1).some((x) => ["حامل", "أرضي", "طابق أرضي", "طابق أرضي فقط"].includes(x)) ? "1" : "" };
   }).filter((r) => r.name && !["الاسم", "name", "\ufeffالاسم"].includes(r.name.toLowerCase())), [text, role]);
 
   const submit = async () => {

@@ -46,7 +46,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
           <div className="flex items-center gap-3 border-b border-border px-4">
             <Search className="size-4 text-muted" />
             <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("pal.placeholder")}
-              className="h-12 flex-1 bg-transparent text-[14px] focus:outline-none"
+              className="h-12 flex-1 bg-transparent text-[14px] outline-none focus:outline-none focus-visible:outline-none"
               onKeyDown={(e) => {
                 if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(items.length - 1, a + 1)); }
                 if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDownCircle, Maximize2, Moon, Search, Sun } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn, isTauri } from "../../lib/utils";
 import { useI18n, type Key } from "../../lib/i18n";
 import { navigate, type PageId } from "../../lib/router";
 import { NAV_GROUPS, usePrefs } from "../../lib/prefs";
@@ -67,7 +67,7 @@ function Badge({ n }: { n?: number }) {
 
 /** The default top bar. Never scrolls: it compacts step by step when labels don't fit. */
 export function TopBar({ page, badges, version, updateAvailable, onSearch, onFocus, vt = true }: Props) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   const { nav } = usePrefs();
   const groups = useGroups();
   const wrap = useRef<HTMLDivElement>(null);
@@ -115,8 +115,11 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
     nav.size === "icons" || level >= 4 || (level === 3 && p !== page) || (level === 2 && ["settings", "updates"].includes(p));
 
   return (
-    <header {...dragProps} className="select-none-chrome relative z-30 flex h-14 shrink-0 items-center gap-1 bg-sidebar pe-0 ps-4 text-sidebar-fg"
+    <header {...dragProps} className={cn("select-none-chrome relative z-30 flex h-14 shrink-0 items-center gap-1 bg-sidebar text-sidebar-fg",
+      dir === "rtl" && isTauri() ? "pe-2 ps-0" : "pe-0 ps-4")}
       style={{ borderBottom: "1px solid var(--sidebar-line)", viewTransitionName: vt ? "nav-top" : undefined } as React.CSSProperties}>
+      {/* window controls always sit on the right edge, as in Windows: in Arabic that is the start of the bar */}
+      {dir === "rtl" && <WindowControls className="me-3 h-14" />}
       <div {...dragProps} className="flex shrink-0 items-center gap-2.5 pe-4">
         <img src="/icon.svg" alt="" className="pointer-events-none size-7" />
         <span className="pointer-events-none font-kufi text-[18px] font-bold text-sidebar-strong">UniSched</span>
@@ -173,12 +176,9 @@ export function TopBar({ page, badges, version, updateAvailable, onSearch, onFoc
         )}
         <ThemeToggle />
         {wide && (
-          <div className="pointer-events-none mx-2 grid border-s border-sidebar-line ps-3 text-[11px] leading-tight">
-            <span className="text-sidebar-fg">{t("credit")}</span>
-            <span dir="ltr" className="text-start text-sidebar-muted">UniSched v{version}</span>
-          </div>
+          <span dir="ltr" className="pointer-events-none mx-2 border-s border-sidebar-line ps-3 text-[11px] text-sidebar-muted">v{version}</span>
         )}
-        <WindowControls className="ms-1 h-14" />
+        {dir === "ltr" && <WindowControls className="ms-1 h-14" />}
       </div>
     </header>
   );

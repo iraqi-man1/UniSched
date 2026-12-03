@@ -138,7 +138,6 @@ export default function SettingsPage() {
             <div className="grid gap-0.5">
               <span className="font-kufi text-lg font-bold">UniSched</span>
               <span className="text-[13px] text-muted">{t("tagline")} · <span dir="ltr">{t("set.version", { v: VERSION })}</span></span>
-              <span className="text-[13px]">{t("designedBy")}</span>
               <span className="text-[12px] text-muted">{t("set.licences")}</span>
             </div>
           </div>

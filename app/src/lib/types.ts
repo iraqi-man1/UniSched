@@ -90,6 +90,7 @@ export interface ReportSettings {
   font_size: number;
   accent: string;
   staff_filter: "all" | "available" | "exempt" | "assigned";
+  logo_position: "center" | "right" | "left";
   logos: { logo?: string; logo2?: string };
 }
 export type ReportKind = "distribution" | "cards" | "staff";

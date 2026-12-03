@@ -45,6 +45,7 @@ DEFAULTS: dict = {
     "font_size": 10,
     "accent": "#1f5a3d",
     "staff_filter": "all",
+    "logo_position": "center",  # where the main logo sits on the page: center, right or left
     "layout_v": 2,  # 2: the structure column is off unless asked for
 }
 
@@ -103,6 +104,22 @@ def _logo_path(ctx, slot: str) -> Path | None:
     return None
 
 
+def _place_logo(cells: list, pos: str) -> list:
+    """cells in physical order (left, middle, right) with the logo in the middle;
+    moving the logo to a side puts what was on that side in the middle."""
+    cells = list(cells)
+    if pos == "right":
+        cells[1], cells[2] = cells[2], cells[1]
+    elif pos == "left":
+        cells[0], cells[1] = cells[1], cells[0]
+    return cells
+
+
+def _logo_widths(pos: str) -> list:
+    """the share of the width of each physical column (left, middle, right)."""
+    return {"right": [.38, .38, .24], "left": [.24, .38, .38]}.get(pos, [.38, .24, .38])
+
+
 def get_settings(ctx) -> dict:
     raw = ctx.db.scalar("SELECT value FROM kv WHERE key = 'report'")
     s = copy.deepcopy(DEFAULTS)
@@ -137,6 +154,8 @@ def save_settings(ctx, settings: dict) -> dict:
             raise ServiceError("bad_value", "orientation")
         elif k == "lang" and v not in ("ar", "en"):
             raise ServiceError("bad_value", "lang")
+        elif k == "logo_position" and v not in ("center", "right", "left"):
+            raise ServiceError("bad_value", "logo_position")
         elif k == "font_size":
             v = max(8, min(14, int(v)))
         elif k == "accent" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(v)):
@@ -390,7 +409,8 @@ def render_pdf(ctx, model: dict) -> bytes:
     # ---- letterhead
     def letterhead():
         hs = st("lh", size=fs + 0.5, bold=True, align=TA_CENTER, lead=1.35)
-        colw = [width * 0.38, width * 0.24, width * 0.38]
+        pos = s.get("logo_position", "center") if _logo_path(ctx, "logo") else "center"
+        colw = [width * 0.38] * 3
         right = [x for x in s["header_right"] if x.strip()]
         left = [x for x in s["header_left"] if x.strip()]
         logo = _logo_path(ctx, "logo")
@@ -405,7 +425,8 @@ def render_pdf(ctx, model: dict) -> bytes:
         side_b = img(logo2, 20 * mm) if logo2 and not left else (_P(left, hs, colw[2]) if left else "")
         mid = img(logo) if logo else ""
         # header_right is the start side: right in Arabic, left in English (as in Word)
-        t = Table([[side_b, mid, side_a] if rtl else [side_a, mid, side_b]], colWidths=colw)
+        t = Table([_place_logo([side_b, mid, side_a] if rtl else [side_a, mid, side_b], pos)],
+                  colWidths=[width * f for f in _logo_widths(pos)])
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
         return t
 
@@ -730,19 +751,32 @@ def render_docx(ctx, model: dict) -> bytes:
     def letterhead():
         right = [x for x in s["header_right"] if x.strip()]
         left = [x for x in s["header_left"] if x.strip()]
-        w = [int(usable * .38), int(usable * .24), int(usable * .38)]
-        t = table(1, 3, w, borders=False)
-        a, m, b = t.rows[0].cells  # with bidiVisual the first cell is on the right
-        cell_text(a, right or [""], bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, size=fs + .5)
+        pos = s.get("logo_position", "center") if _logo_path(ctx, "logo") else "center"
+        phys_w = [int(usable * f) for f in _logo_widths(pos)]  # left, middle, right
+        # with bidiVisual (Arabic) the first grid column is on the right
+        t = table(1, 3, list(reversed(phys_w)) if rtl else phys_w, borders=False)
+        cells = list(t.rows[0].cells)
+        phys = list(reversed(cells)) if rtl else cells  # physical left, middle, right
         logo, logo2 = _logo_path(ctx, "logo"), _logo_path(ctx, "logo2")
-        p = para(m, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=0)
-        if logo:
-            p.add_run().add_picture(str(logo), height=Mm(24))
-        if logo2 and not left:
-            p2 = para(b, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=0)
-            p2.add_run().add_picture(str(logo2), height=Mm(20))
-        else:
-            cell_text(b, left or [""], bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, size=fs + .5)
+
+        def start(c):  # header_right: the start side (right in Arabic)
+            cell_text(c, right or [""], bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, size=fs + .5)
+
+        def middle(c):
+            p = para(c, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=0)
+            if logo:
+                p.add_run().add_picture(str(logo), height=Mm(24))
+
+        def end(c):
+            if logo2 and not left:
+                p2 = para(c, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=0)
+                p2.add_run().add_picture(str(logo2), height=Mm(20))
+            else:
+                cell_text(c, left or [""], bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, size=fs + .5)
+
+        fills = _place_logo([end, middle, start] if rtl else [start, middle, end], pos)
+        for c, f in zip(phys, fills):
+            f(c)
         rule = para(doc, space_after=6)
         ppr = rule._p.get_or_add_pPr()
         pbdr = OxmlElement("w:pBdr")

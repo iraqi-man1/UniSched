@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Baby, Building2, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, UserPlus, X } from "lucide-react";
+import { Accessibility, Building2, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, UserPlus, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
@@ -37,6 +37,9 @@ export default function DistributionPage({ id }: { id?: string }) {
   const [autoOpen, setAutoOpen] = useState(false);
   const [celebrate, setCelebrate] = useState<{ filled: number; open: number } | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  // a name dragged out of a hall (the free list sets nothing here): where it comes from
+  const [dragging, setDragging] = useState<{ id: number; hall: number } | null>(null);
+  const [overSlot, setOverSlot] = useState<string | null>(null);
   const [freeQuery, setFreeQuery] = useState("");
   const focusId = id ? Number(id) : null;
 
@@ -74,6 +77,30 @@ export default function DistributionPage({ id }: { id?: string }) {
       } else toast.fail(e);
       return false;
     }
+  };
+
+  /** Drop a name from one hall onto another hall, or onto a taken place there to swap the two people. */
+  const moveTo = async (hall: Hall, staffId: number, slot?: number) => {
+    const previous = every.flatMap((h) => h.proctors.map((p) => ({ hall_id: h.id, staff_id: p.id, slot: p.slot })));
+    const name = every.flatMap((h) => h.proctors).find((p) => p.id === staffId)?.name ?? "";
+    try {
+      const r = await api.dist.assign(hall.id, staffId, slot, true);
+      dataChanged();
+      toast.success(r.moved_from ? t("dist.moved", { name, from: r.moved_from }) : t("dist.assigned", { name, hall: hall.name }), {
+        label: t("undo"), run: async () => { await api.dist.restore(previous); dataChanged(); },
+      });
+    } catch (e) { toast.fail(e); }
+  };
+
+  const dropOn = (e: React.DragEvent, hall: Hall, slot?: number) => {
+    e.preventDefault(); e.stopPropagation();
+    setDragOver(null); setOverSlot(null);
+    const sid = Number(e.dataTransfer.getData("text/staff"));
+    const from = Number(e.dataTransfer.getData("text/from-hall"));
+    setDragging(null);
+    if (!sid) return;
+    if (from) { if (from !== hall.id) moveTo(hall, sid, slot); }
+    else assign(hall, sid, slot);
   };
 
   const unassign = async (staffId: number, name: string) => {
@@ -142,9 +169,9 @@ export default function DistributionPage({ id }: { id?: string }) {
                       const full = h.proctors.length >= h.proctors_needed;
                       return (
                         <Card key={h.id} data-hall={h.id} style={{ ["--i" as string]: Math.min(i, 10) }}
-                          onDragOver={(e) => { if (!full) { e.preventDefault(); setDragOver(h.id); } }}
-                          onDragLeave={() => setDragOver((d) => (d === h.id ? null : d))}
-                          onDrop={(e) => { e.preventDefault(); setDragOver(null); const sid = Number(e.dataTransfer.getData("text/staff")); if (sid) assign(h, sid); }}
+                          onDragOver={(e) => { if (!full && dragging?.hall !== h.id) { e.preventDefault(); setDragOver(h.id); } }}
+                          onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver((d) => (d === h.id ? null : d)); }}
+                          onDrop={(e) => dropOn(e, h)}
                           onContextMenu={(e) => menu(e, [
                             { label: t("halls.editStructure"), icon: <Building2 />, run: () => navigate("halls", h.id) },
                             { label: t("dist.clearHall"), icon: <Eraser />, disabled: !h.proctors.length, run: () => clear([h.id]) },
@@ -162,10 +189,18 @@ export default function DistributionPage({ id }: { id?: string }) {
                             {Array.from({ length: h.proctors_needed }).map((_, k) => {
                               const p = h.proctors.find((x) => x.slot === k + 1);
                               return p ? (
-                                <div key={k} className="group flex h-9 items-center gap-2 rounded-md bg-surface-2 px-2.5 text-[13px]">
+                                <div key={k} draggable title={t("dist.dragHint")}
+                                  onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(p.id)); e.dataTransfer.setData("text/from-hall", String(h.id)); e.dataTransfer.effectAllowed = "move"; setDragging({ id: p.id, hall: h.id }); }}
+                                  onDragEnd={() => { setDragging(null); setDragOver(null); setOverSlot(null); }}
+                                  onDragOver={(e) => { if (dragging && dragging.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
+                                  onDragLeave={() => setOverSlot((o) => (o === `${h.id}:${k}` ? null : o))}
+                                  onDrop={(e) => dropOn(e, h, k + 1)}
+                                  className={cn("group flex h-9 cursor-grab items-center gap-2 rounded-md bg-surface-2 px-2.5 text-[13px] transition-[opacity,box-shadow] active:cursor-grabbing",
+                                    dragging?.id === p.id && "opacity-40", overSlot === `${h.id}:${k}` && "ring-2 ring-accent")}>
+                                  <GripVertical className="-ms-1 size-3.5 shrink-0 text-muted/60" />
                                   <span className="tabular w-4 text-[11px] text-muted">{k + 1}</span>
                                   <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-                                  {p.ground_only && <Baby className="size-3.5 text-warning" aria-label={t("staff.groundOnly")} />}
+                                  {p.ground_only && <Accessibility className="size-3.5 text-warning" aria-label={t("staff.groundOnly")} />}
                                   <span className="text-[11px] text-muted">{t(`roleShort.${p.role}` as Key)}</span>
                                   <button title={t("dist.unassign")} onClick={() => unassign(p.id, p.name)} className="grid size-6 place-items-center rounded text-muted opacity-0 hover:bg-surface hover:text-danger group-hover:opacity-100">
                                     <X className="size-3.5" />
@@ -173,7 +208,11 @@ export default function DistributionPage({ id }: { id?: string }) {
                                 </div>
                               ) : (
                                 <button key={k} onClick={() => setPicking({ hall: h, slot: k + 1 })}
-                                  className="u-press flex h-9 items-center gap-2 rounded-md border border-dashed border-border-strong/80 px-2.5 text-[13px] text-muted hover:border-accent hover:bg-accent-soft hover:text-accent">
+                                  onDragOver={(e) => { if (dragging?.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
+                                  onDragLeave={() => setOverSlot((o) => (o === `${h.id}:${k}` ? null : o))}
+                                  onDrop={(e) => dropOn(e, h, k + 1)}
+                                  className={cn("u-press flex h-9 items-center gap-2 rounded-md border border-dashed border-border-strong/80 px-2.5 text-[13px] text-muted hover:border-accent hover:bg-accent-soft hover:text-accent",
+                                    overSlot === `${h.id}:${k}` && "border-accent bg-accent-soft text-accent")}>
                                   <span className="tabular w-4 text-[11px]">{k + 1}</span><UserPlus className="size-4" />{t("dist.pick")}
                                 </button>
                               );
@@ -208,7 +247,7 @@ export default function DistributionPage({ id }: { id?: string }) {
                     className="flex cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-2 active:cursor-grabbing">
                     <GripVertical className="size-3.5 shrink-0 text-muted/60" />
                     <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                    {c.ground_only && <span title={t("staff.groundOnly")}><Baby className="size-3.5 text-warning" /></span>}
+                    {c.ground_only && <span title={t("staff.groundOnly")}><Accessibility className="size-3.5 text-warning" /></span>}
                     <span className="shrink-0 text-[11px] text-muted">{t(`roleShort.${c.role}` as Key)}</span>
                   </div>
                 ))}
@@ -271,7 +310,7 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
                 <span className={cn("block truncate font-medium", c.hall_id && "text-muted")}>{c.name}</span>
                 <span className="block truncate text-[11.5px] text-muted">{t(`role.${c.role}` as Key)}{c.specialty && ` · ${c.specialty}`}</span>
               </span>
-              {c.ground_only && <Badge tone={c.floor_blocked ? "danger" : "warning"}><Baby />{t("dist.groundOnly")}</Badge>}
+              {c.ground_only && <Badge tone={c.floor_blocked ? "danger" : "warning"}><Accessibility />{t("dist.groundOnly")}</Badge>}
               {c.own_specialty && <Badge tone={c.specialty_blocked ? "danger" : "warning"}>{t("dist.ownSpecialty")}</Badge>}
               {c.hall_id ? <Badge>{t("dist.alreadyIn", { hall: c.hall_name })}</Badge> : <Badge tone="success">{t("dist.free")}</Badge>}
             </button>

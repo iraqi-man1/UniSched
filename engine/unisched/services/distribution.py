@@ -2,7 +2,7 @@
 
 Rules the engine guarantees whatever the UI sends:
 - an exempt person is never assigned;
-- a ground-floor-only person (e.g. pregnant) is only put in a hall on floor 0;
+- a ground-floor-only person (stairs are hard for them) is only put in a hall on floor 0;
 - a person is in one hall at most;
 - a hall never gets more invigilators than it needs;
 - only halls in the exam (the hall and its location switched on) are filled;

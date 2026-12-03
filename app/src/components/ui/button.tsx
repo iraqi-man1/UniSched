@@ -2,18 +2,19 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "../../lib/utils";
 
+/** Button variants as in the Uni button spec: primary and subtle follow the chosen accent, the others are fixed. */
 export const buttonVariants = cva(
-  "u-press inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
+  "u-press inline-flex shrink-0 select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        primary: "bg-brand text-brand-fg hover:bg-brand-hover",
+        primary: "bg-accent text-accent-fg hover:bg-accent-hover",
         secondary: "border border-border-strong/80 bg-surface text-fg hover:bg-surface-2",
         ghost: "text-fg hover:bg-surface-2",
-        subtle: "bg-accent-soft text-accent-strong hover:bg-accent-soft/70 dark:text-accent",
-        danger: "border border-danger/40 bg-surface text-danger hover:bg-danger-soft",
+        subtle: "bg-accent-soft text-accent-strong hover:bg-accent-soft/70",
+        danger: "border border-danger/30 bg-surface text-danger hover:bg-danger-soft",
       },
-      size: { sm: "h-8 px-2.5 text-[13px]", md: "h-9 px-3.5", lg: "h-11 px-5 text-[15px]", icon: "size-9", iconSm: "size-8" },
+      size: { sm: "h-8 px-3 text-[13px]", md: "h-9 px-4 text-[13.5px]", lg: "h-11 px-5 text-[14.5px]", icon: "size-9", iconSm: "size-8" },
     },
     defaultVariants: { variant: "secondary", size: "md" },
   },
