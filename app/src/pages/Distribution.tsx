@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Accessibility, Building2, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, UserPlus, X } from "lucide-react";
+import { Accessibility, Building2, Crown, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, Undo2, UserPlus, UserX, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import { ROLES, type Candidate, type Hall, type Location, type Role } from "../lib/types";
+import { ROLES, type Candidate, type Hall, type Location, type Proctor, type Role } from "../lib/types";
 import { Card, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -17,6 +17,7 @@ import { useToast } from "../components/ui/toast";
 import { useContextMenu } from "../components/ui/contextmenu";
 import { Celebrate, CountUp, EmptyState, Skeleton } from "../components/ui/misc";
 import { SeatMap, useLabelColors } from "./Halls";
+import { SessionBar } from "../components/SessionBar";
 
 type Filter = "all" | "open" | "full";
 
@@ -30,7 +31,9 @@ export default function DistributionPage({ id }: { id?: string }) {
   const free = useAsync(() => api.dist.candidates());
   const staffAll = useAsync(() => api.staff.list({ status: "exempt" }));
   const locs = useAsync(() => api.locations.list());
-  useDataChanged(() => { halls.reload(); summary.reload(); free.reload(); staffAll.reload(); locs.reload(); });
+  const absent = useAsync(() => api.dist.absences());
+  useDataChanged(() => { halls.reload(); summary.reload(); free.reload(); staffAll.reload(); locs.reload(); absent.reload(); });
+  const [subFor, setSubFor] = useState<{ hall: Hall; person: Proctor } | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   const [loc, setLoc] = useState<number>(0);
   const [picking, setPicking] = useState<{ hall: Hall; slot: number } | null>(null);
@@ -57,7 +60,9 @@ export default function DistributionPage({ id }: { id?: string }) {
     for (const h of shown) { const k = h.location_name ?? ""; m.set(k, [...(m.get(k) ?? []), h]); }
     return [...m.entries()];
   }, [shown]);
-  const freePeople = (free.data ?? []).filter((c) => !c.hall_id && (!freeQuery || c.name.includes(freeQuery) || c.specialty.includes(freeQuery)));
+  // fewest duties in this exam first, so the fair choice is at the top
+  const freePeople = (free.data ?? []).filter((c) => !c.hall_id && (!freeQuery || c.name.includes(freeQuery) || c.specialty.includes(freeQuery)))
+    .sort((a, b) => Number(a.same_day) - Number(b.same_day) || a.duties - b.duties);
   const s = summary.data;
 
   const assign = async (hall: Hall, staffId: number, slot?: number, moveOk = false) => {
@@ -110,6 +115,16 @@ export default function DistributionPage({ id }: { id?: string }) {
     dropPerson(hall, sid, slot);
   };
 
+  const setHead = async (hall: Hall, p: Proctor) => {
+    try {
+      const r = await api.dist.setHead(hall.id, p.head ? null : p.id);
+      dataChanged();
+      toast.success(p.head ? t("dist.headCleared", { hall: hall.name }) : t("dist.headSet", { name: p.name, hall: hall.name }), {
+        label: t("undo"), run: async () => { await api.dist.setHead(hall.id, r.previous); dataChanged(); },
+      });
+    } catch (e) { toast.fail(e); }
+  };
+
   const unassign = async (staffId: number, name: string) => {
     const r = await api.dist.unassign(staffId);
     dataChanged();
@@ -134,6 +149,8 @@ export default function DistributionPage({ id }: { id?: string }) {
         }}><Eraser />{t("dist.clear")}</Button>
         <Button variant="primary" disabled={!all.length} onClick={() => setAutoOpen(true)}><Shuffle />{t("dist.auto")}</Button>
       </>} />
+
+      <SessionBar className="mb-4" />
 
       {loading ? <Skeleton className="h-96" /> : !all.length ? (
         <Card><EmptyState icon={<Building2 />} title={every.length ? t("dist.noLiveHalls") : t("dist.noHalls")} body={every.length ? t("dist.noLiveHallsBody") : t("dist.noHallsBody")} action={<Button variant="primary" onClick={() => navigate("halls")}><Plus />{t("halls.addHalls")}</Button>} /></Card>
@@ -202,16 +219,32 @@ export default function DistributionPage({ id }: { id?: string }) {
                                   onDragOver={(e) => { if (dragging && dragging.hall && dragging.hall !== h.id) { e.preventDefault(); e.stopPropagation(); setOverSlot(`${h.id}:${k}`); setDragOver(h.id); } }}
                                   onDragLeave={() => setOverSlot((o) => (o === `${h.id}:${k}` ? null : o))}
                                   onDrop={(e) => dropOn(e, h, k + 1)}
+                                  onContextMenu={(e) => { e.stopPropagation(); menu(e, [
+                                    { label: p.head ? t("dist.unmakeHead") : t("dist.makeHead"), icon: <Crown />, run: () => setHead(h, p) },
+                                    { label: t("dist.absent"), icon: <UserX />, run: () => setSubFor({ hall: h, person: p }) },
+                                    "sep",
+                                    { label: t("dist.unassign"), icon: <X />, danger: true, run: () => unassign(p.id, p.name) },
+                                  ]); }}
                                   className={cn("group flex h-9 cursor-grab items-center gap-2 rounded-md bg-surface-2 px-2.5 text-[13px] transition-[opacity,box-shadow] active:cursor-grabbing",
                                     dragging?.id === p.id && "opacity-40", overSlot === `${h.id}:${k}` && "ring-2 ring-accent")}>
                                   <GripVertical className="-ms-1 size-3.5 shrink-0 text-muted/60" />
                                   <span className="tabular w-4 text-[11px] text-muted">{k + 1}</span>
                                   <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
+                                  {p.head && <Badge tone="accent" title={t("dist.head")}><Crown />{t("dist.headShort")}</Badge>}
                                   {p.ground_only && <Accessibility className="size-3.5 text-warning" aria-label={t("staff.groundOnly")} />}
-                                  <span className="text-[11px] text-muted">{t(`roleShort.${p.role}` as Key)}</span>
-                                  <button title={t("dist.unassign")} onClick={() => unassign(p.id, p.name)} className="grid size-6 place-items-center rounded text-muted opacity-0 hover:bg-surface hover:text-danger group-hover:opacity-100">
-                                    <X className="size-3.5" />
-                                  </button>
+                                  <span className="text-[11px] text-muted group-hover:hidden">{t(`roleShort.${p.role}` as Key)}</span>
+                                  <span className="hidden items-center group-hover:flex">
+                                    <button title={p.head ? t("dist.unmakeHead") : t("dist.makeHead")} onClick={() => setHead(h, p)}
+                                      className={cn("grid size-6 place-items-center rounded hover:bg-surface", p.head ? "text-accent-strong dark:text-accent" : "text-muted hover:text-fg")}>
+                                      <Crown className="size-3.5" />
+                                    </button>
+                                    <button title={t("dist.absent")} onClick={() => setSubFor({ hall: h, person: p })} className="grid size-6 place-items-center rounded text-muted hover:bg-surface hover:text-warning">
+                                      <UserX className="size-3.5" />
+                                    </button>
+                                    <button title={t("dist.unassign")} onClick={() => unassign(p.id, p.name)} className="grid size-6 place-items-center rounded text-muted hover:bg-surface hover:text-danger">
+                                      <X className="size-3.5" />
+                                    </button>
+                                  </span>
                                 </div>
                               ) : (
                                 <button key={k} onClick={() => setPicking({ hall: h, slot: k + 1 })}
@@ -261,12 +294,31 @@ export default function DistributionPage({ id }: { id?: string }) {
                     <GripVertical className="size-3.5 shrink-0 text-muted/60" />
                     <span className="min-w-0 flex-1 truncate">{c.name}</span>
                     {c.ground_only && <span title={t("staff.groundOnly")}><Accessibility className="size-3.5 text-warning" /></span>}
+                    {c.same_day && <span title={t("dist.sameDay")} className="size-1.5 shrink-0 rounded-full bg-warning" />}
                     <span className="shrink-0 text-[11px] text-muted">{t(`roleShort.${c.role}` as Key)}</span>
+                    <span title={t("dist.dutiesHint")} className={cn("tabular grid h-5 min-w-5 shrink-0 place-items-center rounded px-1 text-[11px]", c.duties ? "bg-surface-2 text-fg" : "bg-accent-soft text-accent-strong dark:text-accent")}>{c.duties}</span>
                   </div>
                 ))}
               </div>
               {!!staffAll.data?.length && (
                 <div className="border-t border-border px-4 py-2.5 text-[12px] text-muted">{t("dist.exemptHidden", { n: staffAll.data.length })}</div>
+              )}
+              {!!absent.data?.length && (
+                <div className="border-t border-border">
+                  <div className="flex items-center gap-2 px-4 pt-3 pb-1.5 text-[13px] font-semibold"><UserX className="size-4 text-warning" />{t("dist.absences")}<Badge tone="warning">{absent.data.length}</Badge></div>
+                  <div className="grid gap-1 px-2 pb-2">
+                    {absent.data.map((a) => (
+                      <div key={a.id} className="group flex items-center gap-2 rounded-md px-2 py-1.5 text-[12.5px] hover:bg-surface-2">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate"><span className="text-muted line-through">{a.name}</span>{a.substitute_name && <> ← <span className="font-medium">{a.substitute_name}</span></>}</span>
+                          <span className="block truncate text-[11px] text-muted">{a.hall_name}{a.note && ` · ${a.note}`}</span>
+                        </span>
+                        <button title={t("dist.undoAbsent")} onClick={async () => { try { await api.dist.unsubstitute(a.id); dataChanged(); } catch (e) { toast.fail(e); } }}
+                          className="grid size-6 place-items-center rounded text-muted opacity-0 hover:bg-surface hover:text-fg group-hover:opacity-100"><Undo2 className="size-3.5" /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
             </Card>
           </div>
@@ -286,6 +338,7 @@ export default function DistributionPage({ id }: { id?: string }) {
           label: t("undo"), run: async () => { await api.dist.restore(r.previous); dataChanged(); },
         });
       }} />
+      <SubstituteDialog target={subFor} onClose={() => setSubFor(null)} />
       <Celebrate open={!!celebrate} onClose={() => setCelebrate(null)} title={t("dist.successTitle")}
         stats={[{ label: t("dist.filled"), value: celebrate?.filled ?? 0 }, { label: t("dist.open"), value: celebrate?.open ?? 0 }]} />
     </Page>
@@ -325,6 +378,8 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
               </span>
               {c.ground_only && <Badge tone={c.floor_blocked ? "danger" : "warning"}><Accessibility />{t("dist.groundOnly")}</Badge>}
               {c.own_specialty && <Badge tone={c.specialty_blocked ? "danger" : "warning"}>{t("dist.ownSpecialty")}</Badge>}
+              {c.same_day && <Badge tone="warning">{t("dist.sameDay")}</Badge>}
+              <span title={t("dist.dutiesHint")} className="tabular text-[11.5px] text-muted">{t("dist.dutiesN", { n: c.duties })}</span>
               {c.hall_id ? <Badge>{t("dist.alreadyIn", { hall: c.hall_name })}</Badge> : <Badge tone="success">{t("dist.free")}</Badge>}
             </button>
           ))}
@@ -346,6 +401,7 @@ export function AutoDialog({ open, onClose, onDone, initialLocations = null }: {
   const [keep, setKeep] = useState(true);
   const [shuffle, setShuffle] = useState(true);
   const [avoid, setAvoid] = useState(true);
+  const [fair, setFair] = useState(true);
   const [busy, setBusy] = useState(false);
   const [locs, setLocs] = useState<Location[] | null>(null);
   const [loose, setLoose] = useState(0); // halls in the exam without a location
@@ -385,7 +441,7 @@ export function AutoDialog({ open, onClose, onDone, initialLocations = null }: {
   const run = async () => {
     setBusy(true);
     try {
-      onDone(await api.dist.auto({ roles: [...roles], keep_existing: keep, shuffle, avoid_own_specialty: avoid,
+      onDone(await api.dist.auto({ roles: [...roles], keep_existing: keep, shuffle, avoid_own_specialty: avoid, fair,
         location_ids: everything ? null : [...picked] }));
       dataChanged();
       onClose();
@@ -432,8 +488,70 @@ export function AutoDialog({ open, onClose, onDone, initialLocations = null }: {
           <Switch checked={!!strict} disabled={strict === null} onChange={setRule} label={t("dist.ruleOwn")} hint={t("dist.ruleOwnHint")} />
           {strict === false && <Switch checked={avoid} onChange={setAvoid} label={t("dist.avoidOwn")} hint={t("dist.avoidOwnHint")} />}
         </div>
+        <Switch checked={fair} onChange={setFair} label={t("dist.fair")} hint={t("dist.fairHint")} />
         <Switch checked={keep} onChange={setKeep} label={t("dist.keepExisting")} />
         <Switch checked={shuffle} onChange={setShuffle} label={t("dist.shuffle")} />
+      </div>
+    </Dialog>
+  );
+}
+
+/** Absent on the day: pick who takes their place (fewest duties first), or leave it open. */
+function SubstituteDialog({ target, onClose }: { target: { hall: Hall; person: Proctor } | null; onClose: () => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [list, setList] = useState<Candidate[] | null>(null);
+  const [q, setQ] = useState("");
+  const [note, setNote] = useState("");
+  const [pick, setPick] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!target) return;
+    setList(null); setQ(""); setNote(""); setPick(null);
+    api.dist.candidates(target.hall.id).then(setList).catch((e) => toast.fail(e));
+  }, [target, toast]);
+  const shown = (list ?? []).filter((c) => !c.hall_id && !c.floor_blocked && !c.specialty_blocked && (!q || c.name.includes(q) || c.specialty.includes(q)))
+    .sort((a, b) => Number(a.same_day) - Number(b.same_day) || a.duties - b.duties);
+  const save = async () => {
+    if (!target) return;
+    setBusy(true);
+    try {
+      const r = await api.dist.substitute(target.person.id, pick, note);
+      dataChanged();
+      const sub = shown.find((c) => c.id === pick)?.name;
+      toast.success(sub ? t("dist.substituted", { sub, name: target.person.name, hall: target.hall.name }) : t("dist.markedAbsent", { name: target.person.name }), {
+        label: t("undo"), run: async () => { await api.dist.unsubstitute(r.absence_id); dataChanged(); },
+      });
+      onClose();
+    } catch (e) { toast.fail(e); } finally { setBusy(false); }
+  };
+  return (
+    <Dialog open={!!target} onClose={onClose} title={t("dist.absentTitle", { name: target?.person.name ?? "" })} description={t("dist.absentBody", { hall: target?.hall.name ?? "" })}
+      footer={<><Button onClick={onClose}>{t("cancel")}</Button>
+        <Button variant="primary" loading={busy} onClick={save}><UserX />{pick ? t("dist.confirmSub") : t("dist.confirmAbsent")}</Button></>}>
+      <div className="grid gap-3">
+        <Input autoFocus value={q} placeholder={t("search")} onChange={(e) => setQ(e.target.value)} />
+        <div className="max-h-[42vh] overflow-auto rounded-md border border-border">
+          <button onClick={() => setPick(null)} className={cn("flex w-full items-center gap-2 border-b border-border px-3 py-2.5 text-start text-[13px]", pick === null && "bg-accent-soft")}>
+            <span className={cn("grid size-4 place-items-center rounded-full border", pick === null ? "border-brand bg-brand" : "border-border-strong")}>{pick === null && <span className="size-1.5 rounded-full bg-brand-fg" />}</span>
+            <span className="flex-1 text-muted">{t("dist.noSubstitute")}</span>
+          </button>
+          {!list && <div className="grid gap-2 p-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-8" />)}</div>}
+          {list && !shown.length && <p className="p-4 text-center text-[13px] text-muted">{t("dist.noCandidates")}</p>}
+          {shown.map((c) => (
+            <button key={c.id} onClick={() => setPick(c.id)}
+              className={cn("flex w-full items-center gap-2 border-b border-border px-3 py-2 text-start text-[13px] last:border-0 hover:bg-surface-2", pick === c.id && "bg-accent-soft hover:bg-accent-soft")}>
+              <span className={cn("grid size-4 shrink-0 place-items-center rounded-full border", pick === c.id ? "border-brand bg-brand" : "border-border-strong")}>{pick === c.id && <span className="size-1.5 rounded-full bg-brand-fg" />}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{c.name}</span>
+                <span className="block truncate text-[11.5px] text-muted">{t(`role.${c.role}` as Key)}{c.specialty && ` · ${c.specialty}`}</span>
+              </span>
+              {c.same_day && <Badge tone="warning">{t("dist.sameDay")}</Badge>}
+              <span className="tabular text-[11.5px] text-muted">{t("dist.dutiesN", { n: c.duties })}</span>
+            </button>
+          ))}
+        </div>
+        <Input value={note} placeholder={t("dist.absentNote")} onChange={(e) => setNote(e.target.value)} />
       </div>
     </Dialog>
   );

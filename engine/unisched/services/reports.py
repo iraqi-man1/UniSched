@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .errors import ServiceError
-from . import distribution, halls as halls_svc, locations as loc_svc, staff as staff_svc
+from . import distribution, halls as halls_svc, locations as loc_svc, sessions as sessions_svc, staff as staff_svc
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 KINDS = ("distribution", "cards", "staff")
@@ -45,6 +45,7 @@ DEFAULTS: dict = {
     "font_size": 10,
     "accent": "#1f5a3d",
     "staff_filter": "all",
+    "show_session": True,  # the session (day and morning/evening) under the title
     "logo_position": "center",  # where the main logo sits on the page: center, right or left
     "layout_v": 2,  # 2: the structure column is off unless asked for
 }
@@ -54,6 +55,8 @@ L = {
         "no": "ت", "hall": "القاعة", "location": "الموقع", "structure": "التركيب", "seats": "المقاعد",
         "proctors": "المراقبون", "sign": "التوقيع", "name": "الاسم", "role": "الصفة", "specialty": "الاختصاص",
         "status": "الحالة", "exempt": "معفى", "available": "متاح", "row": "س", "front": "مقدمة القاعة",
+        "head_mark": "رئيس القاعة", "morning": "الجلسة الصباحية", "evening": "الجلسة المسائية",
+        "weekdays": ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"),
         "no_location": "بدون موقع", "page": "صفحة", "of": "من", "total_halls": "عدد القاعات",
         "total_seats": "عدد المقاعد", "total_proctors": "عدد المراقبين", "proctor": "المراقب",
         "staff_title": "قائمة الملاك", "card_title": "بطاقة القاعة", "empty_row": "فارغ", "none": "—",
@@ -64,6 +67,8 @@ L = {
         "no": "#", "hall": "Hall", "location": "Location", "structure": "Structure", "seats": "Seats",
         "proctors": "Invigilators", "sign": "Signature", "name": "Name", "role": "Role", "specialty": "Specialty",
         "status": "Status", "exempt": "Exempt", "available": "Available", "row": "R", "front": "Front of hall",
+        "head_mark": "hall head", "morning": "Morning session", "evening": "Evening session",
+        "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
         "no_location": "No location", "page": "Page", "of": "of", "total_halls": "Halls",
         "total_seats": "Seats", "total_proctors": "Invigilators", "proctor": "Invigilator",
         "staff_title": "Staff list", "card_title": "Hall card", "empty_row": "Empty", "none": "—",
@@ -225,8 +230,22 @@ def structure_text(rows: list[dict], lab: dict) -> str:
     return " · ".join(parts) or lab["none"]
 
 
+def session_text(ctx, lab: dict) -> str:
+    """e.g. "الجلسة الصباحية — الأحد 2026-12-06"."""
+    se = sessions_svc.state(ctx)["session"]
+    parts = [lab[se["period"]]]
+    if se["day"]:
+        try:
+            wd = lab["weekdays"][datetime.strptime(se["day"], "%Y-%m-%d").weekday()]
+            parts.append(f"{wd} {se['day']}")
+        except ValueError:
+            parts.append(se["day"])
+    return " — ".join(parts)
+
+
 def build(ctx, kind: str, s: dict) -> dict:
     lab = L[s["lang"]]
+    s["session_text"] = session_text(ctx, lab) if s.get("show_session") and kind != "staff" else ""
     hall_list = halls_svc.list_(ctx, live_only=True)  # only the halls in this exam
     locs = loc_svc.list_(ctx)
     groups = []
@@ -252,7 +271,8 @@ def build(ctx, kind: str, s: dict) -> dict:
 
 
 def _proctor_line(p: dict, s: dict, lab: dict) -> str:
-    return f"{p['name']} ({lab['roles'][p['role']]})" if s["show_roles"] else p["name"]
+    line = f"{p['name']} ({lab['roles'][p['role']]})" if s["show_roles"] else p["name"]
+    return f"{line} — {lab['head_mark']}" if p.get("head") else line
 
 
 def _columns(model: dict) -> list[tuple[str, str, float]]:
@@ -453,7 +473,7 @@ def render_pdf(ctx, model: dict) -> bytes:
     if title:
         story.append(_P(title, st("t", size=fs + 5, bold=True, align=TA_CENTER, color=accent), width))
     if model["kind"] != "cards":
-        for line in (s["subtitle"], s["date_text"]):
+        for line in (s["subtitle"], s["session_text"], s["date_text"]):
             if line.strip():
                 story.append(_P(line, st("st", size=fs + 1.5, align=TA_CENTER), width))
         story.append(Spacer(1, 4 * mm))
@@ -559,7 +579,7 @@ def render_pdf(ctx, model: dict) -> bytes:
             first = False
             if s["title"].strip():
                 story.append(_P(s["title"], st("ct", size=fs + 1, align=TA_CENTER, color=colors.HexColor("#5d6573")), width))
-            for line in (s["subtitle"], s["date_text"]):
+            for line in (s["subtitle"], s["session_text"], s["date_text"]):
                 if line.strip():
                     story.append(_P(line, st("cs", size=fs, align=TA_CENTER, color=colors.HexColor("#5d6573")), width))
             story.append(Spacer(1, 2 * mm))
@@ -786,7 +806,7 @@ def render_docx(ctx, model: dict) -> bytes:
     def heading_lines(title):
         if title:
             para(doc, title, size=fs + 5, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, color=accent, space_after=2)
-        for line in (s["subtitle"], s["date_text"]):
+        for line in (s["subtitle"], s["session_text"], s["date_text"]):
             if line.strip():
                 para(doc, line, size=fs + 1.5, align=WD_ALIGN_PARAGRAPH.CENTER, space_after=2)
         para(doc, "", space_after=4)
@@ -882,7 +902,7 @@ def render_docx(ctx, model: dict) -> bytes:
             if n:
                 doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
                 letterhead()
-            for line in (s["title"], s["subtitle"], s["date_text"]):
+            for line in (s["title"], s["subtitle"], s["session_text"], s["date_text"]):
                 if line.strip():
                     para(doc, line, align=WD_ALIGN_PARAGRAPH.CENTER, color=RGBColor(0x5D, 0x65, 0x73))
             para(doc, h["name"], size=fs + 16, bold=True, align=WD_ALIGN_PARAGRAPH.CENTER, color=accent, space_after=0)
@@ -1038,7 +1058,7 @@ def export_excel(ctx, path: str | None = None) -> dict:
     for i, h in enumerate(halls_svc.list_(ctx, live_only=True), 1):
         ws.append([i, h.get("location_name") or "", h["name"], floor_text(h["floor"], s["lang"]),
                    structure_text(h["rows"], lab), h["seats"],
-                   "، ".join(p["name"] for p in h["proctors"])])
+                   "، ".join(_proctor_line(p, s, lab) for p in h["proctors"])])
     ws2 = wb.create_sheet(lab["staff_title"])
     ws2.sheet_view.rightToLeft = s["lang"] == "ar"
     ws2.append([lab["no"], lab["name"], lab["role"], lab["specialty"], lab["status"], lab["hall"]])

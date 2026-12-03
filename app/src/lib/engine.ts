@@ -1,6 +1,6 @@
 import { isTauri } from "./utils";
 import type {
-  DistRules,
+  DistRules, Absence, ExamInfo, Period, SessionState, Stats,
   Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
   ReportSettings, Role, SearchHit, Staff, UpdateInfo,
 } from "./types";
@@ -108,12 +108,34 @@ export const api = {
     assign: (hall_id: number, staff_id: number, slot?: number, move = false, grow = false) =>
       call<{ ok: boolean; slot: number; moved_from: string | null; grew_from: number | null }>("dist.assign", { hall_id, staff_id, slot, move, grow }),
     unassign: (staff_id: number) => call<{ previous: Assignment | null }>("dist.unassign", { staff_id }),
-    auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean; location_ids?: number[] | null }) =>
+    auto: (p: { roles?: Role[]; keep_existing?: boolean; shuffle?: boolean; avoid_own_specialty?: boolean; location_ids?: number[] | null; fair?: boolean }) =>
       call<{ filled: number; unfilled: number; summary: DistSummary; previous: Assignment[] }>("dist.auto", p),
     rules: () => call<DistRules>("dist.rules"),
     setRules: (p: Partial<DistRules>) => call<{ rules: DistRules; removed: number; previous: Assignment[] }>("dist.setRules", p),
+    setHead: (hall_id: number, staff_id: number | null) => call<{ previous: number | null }>("dist.setHead", { hall_id, staff_id }),
+    /** absent in this session; the substitute takes the same place (none: the place is left open) */
+    substitute: (staff_id: number, substitute_id: number | null, note = "") =>
+      call<{ absence_id: number; hall: string }>("dist.substitute", { staff_id, substitute_id, note }),
+    unsubstitute: (absence_id: number) => call("dist.unsubstitute", { absence_id }),
+    absences: () => call<Absence[]>("dist.absences"),
     clear: (hall_ids?: number[]) => call<{ cleared: number; previous: Assignment[] }>("dist.clear", { hall_ids }),
     restore: (assignments: Assignment[]) => call("dist.restore", { assignments }),
+  },
+  sessions: {
+    state: () => call<SessionState>("sessions.state"),
+    create: (p: { day: string; period: Period; note?: string; copy_from?: number | null }) => call<SessionState & { id: number }>("sessions.create", p),
+    update: (id: number, p: { day?: string; period?: Period; note?: string }) => call<SessionState>("sessions.update", { id, ...p }),
+    remove: (id: number) => call<SessionState>("sessions.delete", { id }),
+    open: (id: number) => call<SessionState>("sessions.open", { id }),
+    stats: (exam_id?: number) => call<Stats>("sessions.stats", { exam_id }),
+    exportStats: (p: { exam_id?: number; path?: string; lang?: string }) => call<Exported>("sessions.exportStats", p),
+  },
+  exams: {
+    list: () => call<ExamInfo[]>("exams.list"),
+    create: (p: { name: string; copy_from?: number | null; copy_assignments?: boolean }) => call<SessionState & { id: number }>("exams.create", p),
+    update: (id: number, p: { name?: string; notes?: string }) => call("exams.update", { id, ...p }),
+    remove: (id: number) => call("exams.delete", { id }),
+    open: (id: number) => call<SessionState>("exams.open", { id }),
   },
   reports: {
     settings: () => call<ReportSettings>("reports.settings"),

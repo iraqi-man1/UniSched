@@ -1,0 +1,358 @@
+"""Exams (the archive) and their sessions: a day, morning or evening.
+
+`assignments` always holds the distribution of the session being worked on, so
+the distribution, halls and reports code reads one table. Every other session's
+distribution sits in `session_assignments`; opening a session saves the current
+one there and loads the other back (people who became exempt, halls switched
+off and places that no longer exist are dropped on the way in).
+
+Counting duties (fair distribution, statistics) reads both tables: the stored
+sessions except the current one, plus the live `assignments`.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from .errors import ServiceError
+
+PERIODS = ("morning", "evening")
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+LIVE = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
+          (SELECT 1 FROM locations l WHERE l.id = h.location_id AND l.active = 1))"""
+ORDER = "se.day = '', se.day, CASE se.period WHEN 'morning' THEN 0 ELSE 1 END, se.id"
+
+
+# ---- current session -------------------------------------------------------------
+def current_id(ctx) -> int:
+    raw = ctx.db.scalar("SELECT value FROM kv WHERE key = 'current_session'")
+    sid = int(raw) if raw and str(raw).isdigit() else None
+    if sid and ctx.db.scalar("SELECT 1 FROM sessions WHERE id = ?", (sid,)):
+        return sid
+    sid = ctx.db.scalar(f"SELECT se.id FROM sessions se ORDER BY se.exam_id DESC, {ORDER} LIMIT 1")
+    if not sid:
+        eid = ctx.db.scalar("SELECT id FROM exams ORDER BY id DESC LIMIT 1") \
+            or ctx.db.run("INSERT INTO exams (name) VALUES ('الامتحانات')")
+        sid = ctx.db.run("INSERT INTO sessions (exam_id, day, period) VALUES (?, ?, 'morning')",
+                         (eid, date.today().isoformat()))
+    _set_current(ctx.db.conn, sid)
+    return sid
+
+
+def current_exam_id(ctx) -> int:
+    return ctx.db.scalar("SELECT exam_id FROM sessions WHERE id = ?", (current_id(ctx),))
+
+
+def _set_current(conn, sid: int) -> None:
+    conn.execute("INSERT INTO kv (key, value) VALUES ('current_session', ?) "
+                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (str(sid),))
+
+
+def _stash(conn, sid: int) -> None:
+    conn.execute("DELETE FROM session_assignments WHERE session_id = ?", (sid,))
+    conn.execute("""INSERT INTO session_assignments (session_id, hall_id, staff_id, slot, head)
+                    SELECT ?, hall_id, staff_id, slot, head FROM assignments""", (sid,))
+
+
+def _load(conn, sid: int) -> None:
+    conn.execute("DELETE FROM assignments")
+    conn.execute(f"""INSERT OR IGNORE INTO assignments (hall_id, staff_id, slot, head)
+                     SELECT sa.hall_id, sa.staff_id, sa.slot, sa.head FROM session_assignments sa
+                     JOIN halls h ON h.id = sa.hall_id JOIN staff s ON s.id = sa.staff_id
+                     WHERE sa.session_id = ? AND s.exempt = 0 AND {LIVE}
+                       AND NOT (s.ground_only = 1 AND h.floor <> 0)
+                       AND sa.slot BETWEEN 1 AND h.proctors_needed
+                     ORDER BY sa.hall_id, sa.slot""", (sid,))
+
+
+def switch(ctx, id: int) -> dict:
+    """Open another session (of this exam or of an archived one)."""
+    id = int(id)
+    if not ctx.db.scalar("SELECT 1 FROM sessions WHERE id = ?", (id,)):
+        raise ServiceError("not_found", "Session not found", {"id": id})
+    cur = current_id(ctx)
+    if id != cur:
+        with ctx.db.tx() as db:
+            _stash(db.conn, cur)
+            _load(db.conn, id)
+            _set_current(db.conn, id)
+        ctx.db.log("session.open", _label(ctx, id))
+    return state(ctx)
+
+
+# ---- reading -----------------------------------------------------------------------
+def _label(ctx, sid: int) -> str:
+    r = ctx.db.one("SELECT day, period FROM sessions WHERE id = ?", (sid,))
+    return f"{r['day']} {r['period']}" if r else str(sid)
+
+
+def _rows(ctx, exam_id: int) -> list[dict]:
+    """Every duty of an exam: (session_id, hall_id, staff_id, slot, head), live session included."""
+    cur = current_id(ctx)
+    rows = ctx.db.all(
+        """SELECT sa.session_id, sa.hall_id, sa.staff_id, sa.slot, sa.head FROM session_assignments sa
+           JOIN sessions se ON se.id = sa.session_id WHERE se.exam_id = ? AND sa.session_id <> ?""",
+        (exam_id, cur))
+    if ctx.db.scalar("SELECT exam_id FROM sessions WHERE id = ?", (cur,)) == exam_id:
+        rows += ctx.db.all("SELECT ? AS session_id, hall_id, staff_id, slot, head FROM assignments", (cur,))
+    return rows
+
+
+def _session(r: dict, cur: int, filled: int, absences: int) -> dict:
+    return {"id": r["id"], "exam_id": r["exam_id"], "day": r["day"], "period": r["period"], "note": r["note"],
+            "current": r["id"] == cur, "filled": filled, "absences": absences}
+
+
+def list_(ctx, exam_id: int | None = None) -> list[dict]:
+    cur = current_id(ctx)
+    eid = int(exam_id) if exam_id else current_exam_id(ctx)
+    filled: dict[int, int] = {}
+    for r in _rows(ctx, eid):
+        filled[r["session_id"]] = filled.get(r["session_id"], 0) + 1
+    absent = {r["session_id"]: r["n"] for r in ctx.db.all(
+        "SELECT session_id, COUNT(*) n FROM absences GROUP BY session_id")}
+    return [_session(r, cur, filled.get(r["id"], 0), absent.get(r["id"], 0)) for r in ctx.db.all(
+        f"SELECT se.* FROM sessions se WHERE se.exam_id = ? ORDER BY {ORDER}", (eid,))]
+
+
+def state(ctx) -> dict:
+    cur = current_id(ctx)
+    sessions = list_(ctx)
+    exam = ctx.db.one("SELECT e.id, e.name, e.notes FROM exams e JOIN sessions se ON se.exam_id = e.id WHERE se.id = ?", (cur,))
+    needed = ctx.db.scalar(f"SELECT COALESCE(SUM(h.proctors_needed), 0) FROM halls h WHERE {LIVE}") or 0
+    return {"session": next(s for s in sessions if s["current"]), "sessions": sessions, "exam": exam,
+            "needed": needed}
+
+
+# ---- sessions ----------------------------------------------------------------------
+def _check(day, period):
+    if day is not None and day != "" and not _DAY.match(str(day)):
+        raise ServiceError("bad_value", "day")
+    if period is not None and period not in PERIODS:
+        raise ServiceError("bad_value", "period")
+
+
+def create(ctx, day: str = "", period: str = "morning", note: str = "", exam_id: int | None = None,
+           copy_from: int | None = None, open: bool = True) -> dict:
+    """A new session. copy_from starts it with another session's distribution."""
+    _check(day, period)
+    eid = int(exam_id) if exam_id else current_exam_id(ctx)
+    if day and ctx.db.scalar("SELECT 1 FROM sessions WHERE exam_id = ? AND day = ? AND period = ?", (eid, day, period)):
+        raise ServiceError("session_exists", "This session already exists", {"day": day, "period": period})
+    cur = current_id(ctx)
+    with ctx.db.tx() as db:
+        sid = db.conn.execute("INSERT INTO sessions (exam_id, day, period, note) VALUES (?,?,?,?)",
+                              (eid, day or "", period, str(note)[:200])).lastrowid
+        if copy_from:
+            src = int(copy_from)
+            if src == cur:
+                _stash(db.conn, cur)
+            db.conn.execute("""INSERT INTO session_assignments (session_id, hall_id, staff_id, slot, head)
+                               SELECT ?, hall_id, staff_id, slot, head FROM session_assignments
+                               WHERE session_id = ?""", (sid, src))
+    ctx.db.log("session.create", f"{day} {period}")
+    if open:
+        switch(ctx, sid)
+    return {"id": sid, **state(ctx)}
+
+
+def update(ctx, id: int, day: str | None = None, period: str | None = None, note: str | None = None) -> dict:
+    _check(day, period)
+    r = ctx.db.one("SELECT * FROM sessions WHERE id = ?", (int(id),))
+    if not r:
+        raise ServiceError("not_found", "Session not found", {"id": id})
+    d, p = r["day"] if day is None else day, r["period"] if period is None else period
+    if d and ctx.db.scalar("SELECT 1 FROM sessions WHERE exam_id = ? AND day = ? AND period = ? AND id <> ?",
+                           (r["exam_id"], d, p, r["id"])):
+        raise ServiceError("session_exists", "This session already exists", {"day": d, "period": p})
+    ctx.db.run("UPDATE sessions SET day = ?, period = ?, note = ? WHERE id = ?",
+               (d, p, r["note"] if note is None else str(note)[:200], r["id"]))
+    return state(ctx)
+
+
+def delete(ctx, id: int) -> dict:
+    id = int(id)
+    r = ctx.db.one("SELECT * FROM sessions WHERE id = ?", (id,))
+    if not r:
+        raise ServiceError("not_found", "Session not found", {"id": id})
+    others = ctx.db.all(f"SELECT se.id FROM sessions se WHERE se.exam_id = ? AND se.id <> ? ORDER BY {ORDER}",
+                        (r["exam_id"], id))
+    if not others:
+        raise ServiceError("last_session", "An exam keeps at least one session")
+    if id == current_id(ctx):
+        switch(ctx, others[0]["id"])
+    ctx.db.run("DELETE FROM sessions WHERE id = ?", (id,))
+    ctx.db.log("session.delete", f"{r['day']} {r['period']}")
+    return state(ctx)
+
+
+# ---- exams (the archive) -------------------------------------------------------------
+def exams(ctx) -> list[dict]:
+    cur_exam = current_exam_id(ctx)
+    out = []
+    for e in ctx.db.all("SELECT * FROM exams ORDER BY id DESC"):
+        days = ctx.db.one("SELECT MIN(NULLIF(day, '')) AS first, MAX(NULLIF(day, '')) AS last, COUNT(*) AS n "
+                          "FROM sessions WHERE exam_id = ?", (e["id"],))
+        rows = _rows(ctx, e["id"])
+        out.append({**e, "current": e["id"] == cur_exam, "sessions": days["n"], "first_day": days["first"],
+                    "last_day": days["last"], "duties": len(rows),
+                    "people": len({r["staff_id"] for r in rows})})
+    return out
+
+
+def exam_create(ctx, name: str, copy_from: int | None = None, copy_assignments: bool = False) -> dict:
+    """A new exam (exam round). copy_from repeats another exam's sessions, and with
+    copy_assignments their distribution too; otherwise it starts with one session today."""
+    name = str(name or "").strip()[:120]
+    if not name:
+        raise ServiceError("bad_value", "name")
+    cur = current_id(ctx)
+    with ctx.db.tx() as db:
+        eid = db.conn.execute("INSERT INTO exams (name) VALUES (?)", (name,)).lastrowid
+        first = None
+        if copy_from:
+            if copy_assignments:
+                _stash(db.conn, cur)
+            for se in db.conn.execute(f"SELECT se.* FROM sessions se WHERE se.exam_id = ? ORDER BY {ORDER}",
+                                      (int(copy_from),)).fetchall():
+                sid = db.conn.execute("INSERT INTO sessions (exam_id, day, period, note) VALUES (?,?,?,?)",
+                                      (eid, se["day"], se["period"], se["note"])).lastrowid
+                first = first or sid
+                if copy_assignments:
+                    db.conn.execute("""INSERT INTO session_assignments (session_id, hall_id, staff_id, slot, head)
+                                       SELECT ?, hall_id, staff_id, slot, head FROM session_assignments
+                                       WHERE session_id = ?""", (sid, se["id"]))
+        if first is None:
+            first = db.conn.execute("INSERT INTO sessions (exam_id, day, period) VALUES (?, ?, 'morning')",
+                                    (eid, date.today().isoformat())).lastrowid
+    ctx.db.log("exam.create", name)
+    switch(ctx, first)
+    return {"id": eid, **state(ctx)}
+
+
+def exam_update(ctx, id: int, name: str | None = None, notes: str | None = None) -> dict:
+    e = ctx.db.one("SELECT * FROM exams WHERE id = ?", (int(id),))
+    if not e:
+        raise ServiceError("not_found", "Exam not found", {"id": id})
+    n = e["name"] if name is None else str(name).strip()[:120]
+    if not n:
+        raise ServiceError("bad_value", "name")
+    ctx.db.run("UPDATE exams SET name = ?, notes = ? WHERE id = ?",
+               (n, e["notes"] if notes is None else str(notes)[:500], e["id"]))
+    return {"exams": exams(ctx), **state(ctx)}
+
+
+def exam_delete(ctx, id: int) -> dict:
+    id = int(id)
+    if id == current_exam_id(ctx):
+        raise ServiceError("current_exam", "Open another exam before deleting this one")
+    e = ctx.db.one("SELECT name FROM exams WHERE id = ?", (id,))
+    if not e:
+        raise ServiceError("not_found", "Exam not found", {"id": id})
+    ctx.db.run("DELETE FROM exams WHERE id = ?", (id,))
+    ctx.db.log("exam.delete", e["name"])
+    return {"exams": exams(ctx)}
+
+
+def exam_open(ctx, id: int) -> dict:
+    sid = ctx.db.scalar(f"SELECT se.id FROM sessions se WHERE se.exam_id = ? ORDER BY {ORDER} LIMIT 1", (int(id),))
+    if not sid:
+        raise ServiceError("not_found", "Exam not found", {"id": id})
+    return switch(ctx, sid)
+
+
+# ---- counting duties -------------------------------------------------------------------
+def duty_counts(ctx, exclude_current: bool = False) -> dict[int, int]:
+    """How many times each person invigilates in this exam."""
+    cur = current_id(ctx)
+    out: dict[int, int] = {}
+    for r in _rows(ctx, current_exam_id(ctx)):
+        if exclude_current and r["session_id"] == cur:
+            continue
+        out[r["staff_id"]] = out.get(r["staff_id"], 0) + 1
+    return out
+
+
+def busy_same_day(ctx) -> set[int]:
+    """People with a duty in another session on the same day as the current one."""
+    cur = ctx.db.one("SELECT id, exam_id, day FROM sessions WHERE id = ?", (current_id(ctx),))
+    if not cur or not cur["day"]:
+        return set()
+    return {r["staff_id"] for r in ctx.db.all(
+        """SELECT sa.staff_id FROM session_assignments sa JOIN sessions se ON se.id = sa.session_id
+           WHERE se.exam_id = ? AND se.day = ? AND se.id <> ?""", (cur["exam_id"], cur["day"], cur["id"]))}
+
+
+def stats(ctx, exam_id: int | None = None) -> dict:
+    """Per person: duties, times as hall head, absences, times as a substitute, and their sessions."""
+    eid = int(exam_id) if exam_id else current_exam_id(ctx)
+    sessions = {s["id"]: s for s in ctx.db.all("SELECT id, day, period FROM sessions WHERE exam_id = ?", (eid,))}
+    halls = {h["id"]: h["name"] for h in ctx.db.all("SELECT id, name FROM halls")}
+    people = {p["id"]: {**p, "exempt": bool(p["exempt"]), "duties": 0, "heads": 0, "absences": 0,
+                        "substitutions": 0, "sessions": []}
+              for p in ctx.db.all("SELECT id, name, role, specialty, exempt FROM staff")}
+    for r in _rows(ctx, eid):
+        p = people.get(r["staff_id"])
+        if not p:
+            continue
+        p["duties"] += 1
+        p["heads"] += 1 if r["head"] else 0
+        se = sessions.get(r["session_id"], {})
+        p["sessions"].append({"session_id": r["session_id"], "day": se.get("day", ""), "period": se.get("period", ""),
+                              "hall": halls.get(r["hall_id"], ""), "head": bool(r["head"])})
+    for r in ctx.db.all("""SELECT a.staff_id, a.substitute_id FROM absences a JOIN sessions se ON se.id = a.session_id
+                           WHERE se.exam_id = ?""", (eid,)):
+        if r["staff_id"] in people:
+            people[r["staff_id"]]["absences"] += 1
+        if r["substitute_id"] in people:
+            people[r["substitute_id"]]["substitutions"] += 1
+    rows = sorted(people.values(), key=lambda p: (-p["duties"], p["name"]))
+    for p in rows:
+        p["sessions"].sort(key=lambda x: (x["day"] == "", x["day"], x["period"] != "morning"))
+    active = [p["duties"] for p in rows if not p["exempt"]]
+    exam = ctx.db.one("SELECT id, name FROM exams WHERE id = ?", (eid,))
+    return {"exam": exam, "sessions": len(sessions), "people": rows,
+            "total": sum(p["duties"] for p in rows),
+            "min": min(active) if active else 0, "max": max(active) if active else 0,
+            "average": round(sum(active) / len(active), 2) if active else 0}
+
+
+def export_stats(ctx, exam_id: int | None = None, path: str | None = None, lang: str = "ar") -> dict:
+    """The statistics as an Excel sheet."""
+    import base64
+    import io
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    st = stats(ctx, exam_id)
+    ar = lang != "en"
+    roles = ({"head": "رئيس قسم", "rapporteur": "مقرر قسم", "employee": "موظف", "teacher": "تدريسي"} if ar else
+             {"head": "Head of department", "rapporteur": "Rapporteur", "employee": "Employee", "teacher": "Teacher"})
+    heads = (["ت", "الاسم", "الصفة", "الاختصاص", "المراقبات", "رئيس قاعة", "غياب", "بديل", "الجلسات"] if ar else
+             ["No.", "Name", "Role", "Specialty", "Duties", "Hall head", "Absent", "Substitute", "Sessions"])
+    per = {"morning": "صباحي" if ar else "morning", "evening": "مسائي" if ar else "evening"}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = (st["exam"]["name"] if st["exam"] else "UniSched")[:30]
+    ws.sheet_view.rightToLeft = ar
+    ws.append(heads)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1F5A3D")
+        c.alignment = Alignment(horizontal="center")
+    for i, p in enumerate(st["people"], 1):
+        ws.append([i, p["name"], roles.get(p["role"], p["role"]), p["specialty"], p["duties"], p["heads"],
+                   p["absences"], p["substitutions"],
+                   "، ".join(f"{s['day']} {per.get(s['period'], '')} ({s['hall']})" for s in p["sessions"])])
+    for col, w in zip("ABCDEFGHI", (6, 30, 14, 22, 11, 11, 9, 9, 70)):
+        ws.column_dimensions[col].width = w
+    buf = io.BytesIO()
+    wb.save(buf)
+    raw = buf.getvalue()
+    name = f"UniSched-stats-{date.today().isoformat()}.xlsx"
+    if path:
+        with open(path, "wb") as f:
+            f.write(raw)
+        return {"path": path, "bytes": len(raw)}
+    return {"file_name": name, "bytes": len(raw), "base64": base64.b64encode(raw).decode()}

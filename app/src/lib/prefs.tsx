@@ -24,7 +24,7 @@ export interface NavPrefs {
 
 export const NAV_GROUPS: { id: "setup" | "work" | "system"; pages: PageId[] }[] = [
   { id: "setup", pages: ["dashboard", "staff", "halls"] },
-  { id: "work", pages: ["distribution", "reports"] },
+  { id: "work", pages: ["exams", "distribution", "reports", "stats"] },
   { id: "system", pages: ["settings", "updates"] },
 ];
 export const LOCKED: PageId[] = ["dashboard", "settings"];
@@ -64,7 +64,9 @@ function readNav(): NavPrefs {
     const n = JSON.parse(localStorage.getItem(K("nav")) || "null") as NavPrefs | null;
     if (!n || n.layout !== NAV_LAYOUT) return DEFAULT_NAV;
     const all = DEFAULT_NAV.order;
-    const order = [...n.order.filter((p) => all.includes(p)), ...all.filter((p) => !n.order.includes(p))];
+    // a page added in a newer version goes after the page it follows by default
+    const order = n.order.filter((p) => all.includes(p));
+    all.forEach((p, i) => { if (!order.includes(p)) order.splice(i ? order.indexOf(all[i - 1]) + 1 : 0, 0, p); });
     return { ...DEFAULT_NAV, ...n, order, hidden: n.hidden.filter((p) => !LOCKED.includes(p)) };
   } catch {
     return DEFAULT_NAV;

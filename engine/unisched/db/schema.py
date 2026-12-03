@@ -77,6 +77,48 @@ MIGRATIONS: list[list[str]] = [
         "ALTER TABLE locations ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
         "ALTER TABLE halls ADD COLUMN active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))",
     ],
+    # 3: exams (the archive) with their sessions (day, morning or evening). `assignments` stays the
+    # distribution of the session being worked on; every other session's distribution is kept in
+    # session_assignments and swapped in when that session is opened. Plus the hall head and absences.
+    [
+        """CREATE TABLE exams (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        """CREATE TABLE sessions (
+            id INTEGER PRIMARY KEY,
+            exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+            day TEXT NOT NULL DEFAULT '',
+            period TEXT NOT NULL DEFAULT 'morning' CHECK (period IN ('morning', 'evening')),
+            note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        """CREATE TABLE session_assignments (
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            hall_id INTEGER NOT NULL REFERENCES halls(id) ON DELETE CASCADE,
+            staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+            slot INTEGER NOT NULL,
+            head INTEGER NOT NULL DEFAULT 0,
+            UNIQUE (session_id, staff_id),
+            UNIQUE (session_id, hall_id, slot)
+        )""",
+        """CREATE TABLE absences (
+            id INTEGER PRIMARY KEY,
+            session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+            staff_id INTEGER NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+            hall_id INTEGER REFERENCES halls(id) ON DELETE SET NULL,
+            slot INTEGER NOT NULL DEFAULT 0,
+            substitute_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+            note TEXT NOT NULL DEFAULT '',
+            at TEXT NOT NULL DEFAULT (datetime('now'))
+        )""",
+        "ALTER TABLE assignments ADD COLUMN head INTEGER NOT NULL DEFAULT 0 CHECK (head IN (0, 1))",
+        "INSERT INTO exams (id, name) VALUES (1, 'الامتحانات')",
+        "INSERT INTO sessions (id, exam_id, day, period) VALUES (1, 1, date('now', 'localtime'), 'morning')",
+        "INSERT OR REPLACE INTO kv (key, value) VALUES ('current_session', '1')",
+    ],
 ]
 
 

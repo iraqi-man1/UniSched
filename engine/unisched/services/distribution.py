@@ -8,12 +8,15 @@ Rules the engine guarantees whatever the UI sends:
 - only halls in the exam (the hall and its location switched on) are filled;
 - with the "own department" rule on, nobody watches a hall that seats their own
   specialty or subject.
+
+All of it works on the session being worked on (see sessions.py).
 """
 from __future__ import annotations
 
 import json
 import random
 
+from . import sessions
 from .errors import ServiceError
 
 ROLE_ORDER = ("teacher", "employee", "rapporteur", "head")
@@ -22,9 +25,8 @@ RULE_DEFAULTS = {"strict_specialty": True}
 # a hall takes part in the exam when it is on and its location (if any) is on
 LIVE = """h.active = 1 AND (h.location_id IS NULL OR EXISTS
           (SELECT 1 FROM locations l WHERE l.id = h.location_id AND l.active = 1))"""
-
-
 MAX_PROCTORS = 12  # as in the halls table
+
 
 def _norm(text: str | None) -> str:
     t = (text or "").strip().lower()
@@ -130,7 +132,11 @@ def candidates(ctx, hall_id: int | None = None, query: str = "") -> list[dict]:
         args += [f"%{query.strip()}%"] * 2
     sql += " ORDER BY (a.id IS NOT NULL), s.name COLLATE NOCASE"
     rows = ctx.db.all(sql, args)
+    duties = sessions.duty_counts(ctx)
+    same_day = sessions.busy_same_day(ctx)
     for r in rows:
+        r["duties"] = duties.get(r["id"], 0)  # in this exam, this session included
+        r["same_day"] = r["id"] in same_day  # already invigilates in the other session that day
         r["own_specialty"] = same_field(r["specialty"], labels)
         # with the own-department rule, these are listed but cannot be picked
         r["specialty_blocked"] = strict and r["own_specialty"]
@@ -214,7 +220,7 @@ def unassign(ctx, staff_id: int) -> dict:
 
 
 def snapshot(ctx) -> list[dict]:
-    return ctx.db.all("SELECT hall_id, staff_id, slot FROM assignments ORDER BY hall_id, slot")
+    return ctx.db.all("SELECT hall_id, staff_id, slot, head FROM assignments ORDER BY hall_id, slot")
 
 
 def restore(ctx, assignments: list[dict]) -> dict:
@@ -228,8 +234,8 @@ def restore(ctx, assignments: list[dict]) -> dict:
                    AND NOT (s.ground_only = 1 AND h.floor <> 0)
                    AND ? BETWEEN 1 AND h.proctors_needed""", (a["hall_id"], a["staff_id"], a["slot"])).fetchone()
             if ok:
-                db.conn.execute("INSERT OR IGNORE INTO assignments (hall_id, staff_id, slot) VALUES (?,?,?)",
-                                (a["hall_id"], a["staff_id"], a["slot"]))
+                db.conn.execute("INSERT OR IGNORE INTO assignments (hall_id, staff_id, slot, head) VALUES (?,?,?,?)",
+                                (a["hall_id"], a["staff_id"], a["slot"], 1 if a.get("head") else 0))
                 n += 1
     return {"restored": n}
 
@@ -247,7 +253,7 @@ def clear(ctx, hall_ids: list[int] | None = None) -> dict:
 
 def auto(ctx, roles: list[str] | None = None, keep_existing: bool = True, shuffle: bool = True,
          avoid_own_specialty: bool = True, seed: int | None = None,
-         location_ids: list[int] | None = None) -> dict:
+         location_ids: list[int] | None = None, fair: bool = True) -> dict:
     """Fill every open place in the exam's halls from the free, non-exempt people.
 
     - Only halls in the exam are filled; `location_ids` narrows it to some
@@ -260,6 +266,8 @@ def auto(ctx, roles: list[str] | None = None, keep_existing: bool = True, shuffl
       with it off, `avoid_own_specialty` still prefers someone else.
     - Ground-floor-only people go to ground-floor places first, never upstairs.
     - With keep_existing=False the chosen halls are emptied first.
+    - fair: people with fewer duties so far in this exam come first, and nobody gets
+      both sessions of a day while someone else is free.
     """
     roles = [r for r in (roles or list(ROLE_ORDER)) if r in ROLE_ORDER]
     strict = rules(ctx)["strict_specialty"]
@@ -285,11 +293,17 @@ def auto(ctx, roles: list[str] | None = None, keep_existing: bool = True, shuffl
                     WHERE s.exempt = 0 AND s.role IN ({marks})
                     AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.staff_id = s.id)
                     ORDER BY s.name""", roles).fetchall()]
+        # fair share: inside each role, whoever has invigilated least in this exam goes first,
+        # and someone already busy in the other session of the same day goes last
+        duties = sessions.duty_counts(ctx, exclude_current=True)
+        same_day = sessions.busy_same_day(ctx)
         ordered = []
         for role in ROLE_ORDER:
             g = [p for p in pool if p["role"] == role]
             if shuffle:
                 rng.shuffle(g)
+            if fair:
+                g.sort(key=lambda p: (p["id"] in same_day, duties.get(p["id"], 0)))  # stable: ties stay shuffled
             ordered.extend(g)
 
         floor_of = {h["id"]: h["floor"] for h in halls}
@@ -348,3 +362,88 @@ def auto(ctx, roles: list[str] | None = None, keep_existing: bool = True, shuffl
             put(hall_id, slot, rest.pop(i))
     ctx.db.log("distribution.auto", f"{filled}")
     return {"filled": filled, "unfilled": unfilled, "summary": summary(ctx), "previous": before}
+
+
+# ---- hall head ---------------------------------------------------------------------
+def set_head(ctx, hall_id: int, staff_id: int | None = None) -> dict:
+    """Make one of a hall's invigilators its head (None: no head). Returns the previous head."""
+    h = _hall(ctx, hall_id)
+    prev = ctx.db.scalar("SELECT staff_id FROM assignments WHERE hall_id = ? AND head = 1", (h["id"],))
+    if staff_id and not ctx.db.scalar("SELECT 1 FROM assignments WHERE hall_id = ? AND staff_id = ?", (h["id"], staff_id)):
+        raise ServiceError("not_in_hall", "This person is not in this hall", {"hall": h["name"]})
+    with ctx.db.tx() as db:
+        db.conn.execute("UPDATE assignments SET head = 0 WHERE hall_id = ?", (h["id"],))
+        if staff_id:
+            db.conn.execute("UPDATE assignments SET head = 1 WHERE hall_id = ? AND staff_id = ?", (h["id"], staff_id))
+    ctx.db.log("distribution.head", f"{h['name']}: {staff_id or '-'}")
+    return {"ok": True, "previous": prev}
+
+
+# ---- absent on the day, and the substitute -------------------------------------------------
+def substitute(ctx, staff_id: int, substitute_id: int | None = None, note: str = "") -> dict:
+    """Mark an invigilator absent in this session. With a substitute, they take the same place
+    (and the head role, if it was theirs); without one the place is left open."""
+    a = ctx.db.one("""SELECT a.id, a.hall_id, a.slot, a.head, h.name AS hall_name, s.name FROM assignments a
+                      JOIN halls h ON h.id = a.hall_id JOIN staff s ON s.id = a.staff_id WHERE a.staff_id = ?""",
+                   (staff_id,))
+    if not a:
+        raise ServiceError("not_assigned", "This person has no hall in this session")
+    if substitute_id:
+        sub = ctx.db.one("SELECT id, name, exempt, ground_only, specialty FROM staff WHERE id = ?", (substitute_id,))
+        if not sub:
+            raise ServiceError("not_found", "Staff member not found", {"id": substitute_id})
+        if sub["exempt"]:
+            raise ServiceError("exempt", "This person is exempt", {"name": sub["name"]})
+        where = ctx.db.one("SELECT h.name FROM assignments x JOIN halls h ON h.id = x.hall_id WHERE x.staff_id = ?",
+                           (substitute_id,))
+        if where:
+            raise ServiceError("already_assigned", "Already in another hall", {"name": sub["name"], "hall": where["name"]})
+        h = _hall(ctx, a["hall_id"])
+        if sub["ground_only"] and h["floor"] != 0:
+            raise ServiceError("ground_only", "This person can only be on the ground floor",
+                               {"name": sub["name"], "hall": h["name"]})
+        if rules(ctx)["strict_specialty"] and same_field(sub["specialty"], _hall_labels(ctx, a["hall_id"])):
+            raise ServiceError("own_specialty", "This hall seats this person's own department",
+                               {"name": sub["name"], "hall": h["name"]})
+    sid = sessions.current_id(ctx)
+    with ctx.db.tx() as db:
+        ab = db.conn.execute(
+            "INSERT INTO absences (session_id, staff_id, hall_id, slot, substitute_id, note) VALUES (?,?,?,?,?,?)",
+            (sid, staff_id, a["hall_id"], a["slot"], substitute_id or None, str(note)[:200])).lastrowid
+        if substitute_id:
+            db.conn.execute("UPDATE assignments SET staff_id = ? WHERE id = ?", (substitute_id, a["id"]))
+        else:
+            db.conn.execute("DELETE FROM assignments WHERE id = ?", (a["id"],))
+    ctx.db.log("distribution.absent", f"{a['name']} ({a['hall_name']})")
+    return {"ok": True, "absence_id": ab, "hall": a["hall_name"]}
+
+
+def unsubstitute(ctx, absence_id: int) -> dict:
+    """Undo an absence: the person goes back to their place, the substitute leaves it."""
+    ab = ctx.db.one("SELECT * FROM absences WHERE id = ?", (int(absence_id),))
+    if not ab:
+        raise ServiceError("not_found", "Absence not found", {"id": absence_id})
+    if ab["session_id"] != sessions.current_id(ctx):
+        raise ServiceError("other_session", "Open that session first")
+    with ctx.db.tx() as db:
+        if ab["substitute_id"]:
+            db.conn.execute("DELETE FROM assignments WHERE staff_id = ? AND hall_id = ? AND slot = ?",
+                            (ab["substitute_id"], ab["hall_id"], ab["slot"]))
+        free = not db.conn.execute("SELECT 1 FROM assignments WHERE staff_id = ?", (ab["staff_id"],)).fetchone()
+        place = not db.conn.execute("SELECT 1 FROM assignments WHERE hall_id = ? AND slot = ?",
+                                    (ab["hall_id"], ab["slot"])).fetchone()
+        if ab["hall_id"] and free and place:
+            db.conn.execute("INSERT INTO assignments (hall_id, staff_id, slot) VALUES (?,?,?)",
+                            (ab["hall_id"], ab["staff_id"], ab["slot"]))
+        db.conn.execute("DELETE FROM absences WHERE id = ?", (ab["id"],))
+    return {"ok": True}
+
+
+def absences(ctx) -> list[dict]:
+    """Absences of the session being worked on."""
+    return ctx.db.all(
+        """SELECT a.id, a.staff_id, s.name, a.hall_id, h.name AS hall_name, a.slot, a.substitute_id,
+                  sub.name AS substitute_name, a.note, a.at
+           FROM absences a JOIN staff s ON s.id = a.staff_id LEFT JOIN halls h ON h.id = a.hall_id
+           LEFT JOIN staff sub ON sub.id = a.substitute_id WHERE a.session_id = ? ORDER BY a.id DESC""",
+        (sessions.current_id(ctx),))

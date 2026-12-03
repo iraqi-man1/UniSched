@@ -7,6 +7,7 @@ import { cn, debounce } from "../lib/utils";
 import { downloadBase64, pickFileBrowser, pickSavePath, readAsDataURL } from "../lib/files";
 import type { ReportKind, ReportSettings } from "../lib/types";
 import { Card, Page, PageHeader } from "../components/ui/card";
+import { SessionBar } from "../components/SessionBar";
 import { Button, Spinner } from "../components/ui/button";
 import { Field, Input, Textarea } from "../components/ui/input";
 import { NumberField, Segmented, Switch } from "../components/ui/controls";
@@ -106,6 +107,8 @@ export default function ReportsPage() {
         <Button variant="primary" onClick={() => exportDoc("pdf")}><FileDown />{t("rep.exportPdf")}</Button>
       </>} />
 
+      <SessionBar className="mb-4" />
+
       <div className="grid gap-4 xl:grid-cols-[26rem_minmax(0,1fr)]">
         <div className="grid content-start gap-4">
           {/* document kind */}
@@ -204,6 +207,7 @@ export default function ReportsPage() {
                     </Field>
                   </div>
                   <div className="grid gap-3 border-t border-border pt-5">
+                    <Switch checked={s.show_session} onChange={(v) => update({ show_session: v })} label={t("rep.showSession")} />
                     <Switch checked={s.group_by_location} onChange={(v) => update({ group_by_location: v })} label={t("rep.groupByLocation")} />
                     <Switch checked={s.show_structure} onChange={(v) => update({ show_structure: v })} label={t("rep.showStructure")} />
                     <Switch checked={s.show_seats} onChange={(v) => update({ show_seats: v })} label={t("rep.showSeats")} />

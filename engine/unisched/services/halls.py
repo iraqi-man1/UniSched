@@ -19,7 +19,7 @@ def _rows(ctx, hall_id: int) -> list[dict]:
 
 def _proctors(ctx, hall_id: int) -> list[dict]:
     return ctx.db.all(
-        """SELECT a.slot, s.id, s.name, s.role, s.specialty, s.ground_only FROM assignments a
+        """SELECT a.slot, a.head, s.id, s.name, s.role, s.specialty, s.ground_only FROM assignments a
            JOIN staff s ON s.id = a.staff_id WHERE a.hall_id = ? ORDER BY a.slot""",
         (hall_id,),
     )
@@ -33,6 +33,7 @@ def _full(ctx, hall: dict) -> dict:
     hall["proctors"] = _proctors(ctx, hall["id"])
     for p in hall["proctors"]:
         p["ground_only"] = bool(p["ground_only"])
+        p["head"] = bool(p["head"])
     hall["seats"] = sum(r["seats"] for r in hall["rows"])
     return hall
 

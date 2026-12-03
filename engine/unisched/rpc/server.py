@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from ..db.schema import Database
-from ..services import app, data, demo, distribution, halls, locations, reports, staff, updates
+from ..services import app, data, demo, distribution, halls, locations, reports, sessions, staff, updates
 from ..services.errors import ServiceError
 
 
@@ -43,6 +43,14 @@ METHODS = {
     "dist.assign": distribution.assign, "dist.unassign": distribution.unassign, "dist.auto": distribution.auto,
     "dist.clear": distribution.clear, "dist.snapshot": distribution.snapshot, "dist.restore": distribution.restore,
     "dist.rules": distribution.rules, "dist.setRules": distribution.set_rules,
+    "dist.setHead": distribution.set_head, "dist.substitute": distribution.substitute,
+    "dist.unsubstitute": distribution.unsubstitute, "dist.absences": distribution.absences,
+
+    "sessions.state": sessions.state, "sessions.list": sessions.list_, "sessions.create": sessions.create,
+    "sessions.update": sessions.update, "sessions.delete": sessions.delete, "sessions.open": sessions.switch,
+    "sessions.stats": sessions.stats, "sessions.exportStats": sessions.export_stats,
+    "exams.list": sessions.exams, "exams.create": sessions.exam_create, "exams.update": sessions.exam_update,
+    "exams.delete": sessions.exam_delete, "exams.open": sessions.exam_open,
 
     "reports.settings": reports.get_settings, "reports.saveSettings": reports.save_settings,
     "reports.resetSettings": reports.reset_settings, "reports.setLogo": reports.set_logo,

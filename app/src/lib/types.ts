@@ -19,7 +19,7 @@ export interface Staff {
 
 export type RowKind = "stage" | "subject" | "specialty" | "empty";
 export interface HallRow { id?: number; idx?: number; kind: RowKind; label: string; seats: number }
-export interface Proctor { slot: number; id: number; name: string; role: Role; specialty: string; ground_only: boolean }
+export interface Proctor { slot: number; id: number; name: string; role: Role; specialty: string; ground_only: boolean; head: boolean }
 
 export interface Hall {
   id: number;
@@ -57,9 +57,11 @@ export interface Candidate {
   id: number; name: string; role: Role; specialty: string;
   hall_id: number | null; hall_name: string | null; slot: number | null; own_specialty: boolean;
   ground_only: boolean; floor_blocked: boolean; specialty_blocked: boolean;
+  /** duties in this exam so far, and whether they invigilate in the other session of this day */
+  duties: number; same_day: boolean;
 }
 
-export interface Assignment { hall_id: number; staff_id: number; slot: number }
+export interface Assignment { hall_id: number; staff_id: number; slot: number; head?: number | boolean }
 
 export interface Dashboard {
   staff: number; exempt: number; roles: Record<Role, number>; halls: number; locations: number; seats: number;
@@ -91,6 +93,7 @@ export interface ReportSettings {
   accent: string;
   staff_filter: "all" | "available" | "exempt" | "assigned";
   logo_position: "center" | "right" | "left";
+  show_session: boolean;
   logos: { logo?: string; logo2?: string };
 }
 export type ReportKind = "distribution" | "cards" | "staff";
@@ -108,3 +111,21 @@ export interface DownloadStatus {
   error?: { code: string; message: string; data?: Record<string, unknown> };
 }
 export interface SearchHit { type: "staff" | "hall"; id: number; title: string; hint: string }
+
+export type Period = "morning" | "evening";
+export interface Session { id: number; exam_id: number; day: string; period: Period; note: string; current: boolean; filled: number; absences: number }
+export interface Exam { id: number; name: string; notes: string }
+export interface SessionState { session: Session; sessions: Session[]; exam: Exam; needed: number }
+export interface ExamInfo extends Exam {
+  created_at: string; current: boolean; sessions: number; first_day: string | null; last_day: string | null; duties: number; people: number;
+}
+export interface Absence {
+  id: number; staff_id: number; name: string; hall_id: number | null; hall_name: string | null; slot: number;
+  substitute_id: number | null; substitute_name: string | null; note: string; at: string;
+}
+export interface StatPerson {
+  id: number; name: string; role: Role; specialty: string; exempt: boolean;
+  duties: number; heads: number; absences: number; substitutions: number;
+  sessions: { session_id: number; day: string; period: Period; hall: string; head: boolean }[];
+}
+export interface Stats { exam: Exam | null; sessions: number; people: StatPerson[]; total: number; min: number; max: number; average: number }

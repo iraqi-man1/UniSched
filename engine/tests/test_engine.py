@@ -325,3 +325,118 @@ def test_drop_on_full_hall_adds_a_place(d):
     halls = {h["name"]: h for h in call(d, "halls.list")}
     assert halls["A"]["proctors_needed"] == 3 and len(halls["A"]["proctors"]) == 3
     assert halls["B"]["proctors"] == []
+
+
+def _setup_two_halls(d):
+    loc = call(d, "locations.create", name="L")
+    a = call(d, "halls.create", data={"name": "A", "location_id": loc["id"], "floor": 0, "proctors_needed": 2})
+    b = call(d, "halls.create", data={"name": "B", "location_id": loc["id"], "floor": 0, "proctors_needed": 2})
+    ids = [call(d, "staff.create", data={"name": f"P{i}", "role": "teacher"})["id"] for i in range(6)]
+    return a, b, ids
+
+
+def test_sessions_keep_their_own_distribution(d):
+    a, b, ids = _setup_two_halls(d)
+    st = call(d, "sessions.state")
+    first = st["session"]["id"]
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[0])
+    new = call(d, "sessions.create", day="2026-12-06", period="evening")
+    assert new["session"]["id"] != first and new["session"]["period"] == "evening"
+    assert call(d, "dist.summary")["filled"] == 0  # a new session starts empty
+    call(d, "dist.assign", hall_id=b["id"], staff_id=ids[1])
+    call(d, "sessions.open", id=first)
+    names = {h["name"]: [p["name"] for p in h["proctors"]] for h in call(d, "halls.list")}
+    assert names == {"A": ["P0"], "B": []}
+    call(d, "sessions.open", id=new["session"]["id"])
+    names = {h["name"]: [p["name"] for p in h["proctors"]] for h in call(d, "halls.list")}
+    assert names == {"A": [], "B": ["P1"]}
+    counts = {s["id"]: s["filled"] for s in call(d, "sessions.list")}
+    assert counts == {first: 1, new["session"]["id"]: 1}
+    with pytest.raises(ServiceError) as e:
+        call(d, "sessions.create", day="2026-12-06", period="evening")
+    assert e.value.code == "session_exists"
+    # copy a session's distribution into a new one
+    c = call(d, "sessions.create", day="2026-12-07", period="morning", copy_from=new["session"]["id"])
+    assert c["session"]["filled"] == 1
+    call(d, "sessions.delete", id=c["session"]["id"])
+    assert call(d, "sessions.state")["session"]["id"] != c["session"]["id"]
+
+
+def test_fair_auto_distribution_across_sessions(d):
+    a, b, ids = _setup_two_halls(d)  # 4 places, 6 people
+    call(d, "dist.auto", seed=1)
+    first = {p["id"] for h in call(d, "halls.list") for p in h["proctors"]}
+    assert len(first) == 4
+    call(d, "sessions.create", day="2026-12-08", period="morning")
+    call(d, "dist.auto", seed=2)
+    second = {p["id"] for h in call(d, "halls.list") for p in h["proctors"]}
+    # the two people left out the first time are in the second session
+    assert set(ids) - first <= second
+    stats = call(d, "sessions.stats")
+    duties = sorted(p["duties"] for p in stats["people"])
+    assert duties == [1, 1, 1, 1, 2, 2] and stats["max"] - stats["min"] == 1
+
+
+def test_hall_head_and_substitute(d):
+    a, b, ids = _setup_two_halls(d)
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[0])
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[1])
+    call(d, "dist.setHead", hall_id=a["id"], staff_id=ids[0])
+    with pytest.raises(ServiceError):
+        call(d, "dist.setHead", hall_id=a["id"], staff_id=ids[2])
+    hall = next(h for h in call(d, "halls.list") if h["name"] == "A")
+    assert [p["head"] for p in hall["proctors"]] == [True, False]
+    # P0 is absent: P2 takes the place and the head role
+    r = call(d, "dist.substitute", staff_id=ids[0], substitute_id=ids[2], note="مريض")
+    hall = next(h for h in call(d, "halls.list") if h["name"] == "A")
+    assert [(p["name"], p["head"]) for p in hall["proctors"]] == [("P2", True), ("P1", False)]
+    ab = call(d, "dist.absences")
+    assert ab[0]["name"] == "P0" and ab[0]["substitute_name"] == "P2"
+    st = {p["name"]: p for p in call(d, "sessions.stats")["people"]}
+    assert st["P0"]["absences"] == 1 and st["P0"]["duties"] == 0 and st["P2"]["substitutions"] == 1
+    assert st["P2"]["heads"] == 1
+    with pytest.raises(ServiceError):
+        call(d, "dist.substitute", staff_id=ids[1], substitute_id=ids[2])  # P2 is already in a hall
+    call(d, "dist.unsubstitute", absence_id=r["absence_id"])
+    hall = next(h for h in call(d, "halls.list") if h["name"] == "A")
+    assert [p["name"] for p in hall["proctors"]] == ["P0", "P1"] and call(d, "dist.absences") == []
+    x = call(d, "sessions.exportStats")
+    assert base64.b64decode(x["base64"])[:2] == b"PK"
+
+
+def test_exam_archive(d):
+    a, b, ids = _setup_two_halls(d)
+    call(d, "dist.assign", hall_id=a["id"], staff_id=ids[0])
+    first_exam = call(d, "sessions.state")["exam"]["id"]
+    call(d, "exams.update", id=first_exam, name="الدور الأول")
+    new = call(d, "exams.create", name="الدور الثاني", copy_from=first_exam, copy_assignments=True)
+    assert new["exam"]["name"] == "الدور الثاني" and new["session"]["filled"] == 1
+    exams = {e["name"]: e for e in call(d, "exams.list")}
+    assert exams["الدور الثاني"]["current"] and exams["الدور الأول"]["duties"] == 1
+    with pytest.raises(ServiceError) as e:
+        call(d, "exams.delete", id=new["id"])
+    assert e.value.code == "current_exam"
+    call(d, "exams.open", id=first_exam)
+    assert call(d, "sessions.state")["exam"]["name"] == "الدور الأول"
+    call(d, "exams.delete", id=new["id"])
+    assert [e["name"] for e in call(d, "exams.list")] == ["الدور الأول"]
+
+
+def test_migration_keeps_old_distribution(tmp_path):
+    import sqlite3
+    from unisched.db.schema import MIGRATIONS, Database
+    path = tmp_path / "old.db"
+    conn = sqlite3.connect(path)
+    for stmts in MIGRATIONS[:2]:
+        for st in stmts:
+            conn.execute(st)
+    conn.execute("PRAGMA user_version = 2")
+    conn.execute("INSERT INTO staff (id, name) VALUES (1, 'X')")
+    conn.execute("INSERT INTO halls (id, name) VALUES (1, 'H')")
+    conn.execute("INSERT INTO assignments (hall_id, staff_id, slot) VALUES (1, 1, 1)")
+    conn.commit()
+    conn.close()
+    db = Database(path)
+    assert db.scalar("SELECT COUNT(*) FROM assignments") == 1
+    assert db.scalar("SELECT value FROM kv WHERE key = 'current_session'") == "1"
+    assert db.scalar("SELECT COUNT(*) FROM sessions") == 1
