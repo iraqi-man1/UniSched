@@ -2,7 +2,7 @@ import { isTauri } from "./utils";
 import type {
   DistRules, Absence, ExamInfo, Period, SessionState, Stats,
   Assignment, Candidate, Dashboard, DistSummary, DownloadStatus, Hall, HallRow, Location, ReportKind,
-  ReportSettings, Role, SearchHit, Staff, UpdateInfo, ProctorRule, ProctorTier, Cohort, Plan, PlanInput, SeatingRules,
+  ReportSettings, Role, SearchHit, Staff, UpdateInfo, ProctorRule, ProctorTier, Cohort, Plan, PlanInput, SeatingRules, TimetableEntry, TimetableDay, TimetableProblem,
 } from "./types";
 
 export class EngineError extends Error {
@@ -115,7 +115,22 @@ export const api = {
   },
   planner: {
     preview: (p: PlanInput) => call<Plan>("planner.preview", { ...p }),
+    previewDay: (p: Omit<PlanInput, "groups" | "shifts"> & { day: string }) => call<Plan>("planner.previewDay", { ...p }),
+    applyDay: (p: Omit<PlanInput, "groups" | "shifts"> & { day: string }) =>
+      call<SessionState & { planned: number[]; created: number; reused: number; unplaced: number }>("planner.applyDay", { ...p }),
     apply: (p: PlanInput & { day: string }) => call<SessionState & { planned: number[]; created: number; reused: number; unplaced: number }>("planner.apply", { ...p }),
+  },
+  timetable: {
+    list: (day?: string) => call<TimetableEntry[]>("timetable.list", day ? { day } : {}),
+    create: (data: Omit<TimetableEntry, "id" | "students">) => call<TimetableEntry>("timetable.create", { data }),
+    update: (id: number, data: Omit<TimetableEntry, "id" | "students">) => call<TimetableEntry>("timetable.update", { id, data }),
+    remove: (ids: number[]) => call<{ deleted: number; snapshot: unknown[] }>("timetable.delete", { ids }),
+    restore: (snapshot: unknown[]) => call("timetable.restore", { snapshot }),
+    import: (rows: Record<string, string>[], replace = false) =>
+      call<{ added: number; skipped: { row: number; code: string; text: string }[] }>("timetable.import", { rows, replace }),
+    days: () => call<TimetableDay[]>("timetable.days"),
+    problems: () => call<TimetableProblem[]>("timetable.problems"),
+    exportExcel: (p: { path?: string; lang?: string }) => call<Exported>("timetable.exportExcel", p),
   },
   seating: {
     rules: () => call<SeatingRules>("seating.rules"),

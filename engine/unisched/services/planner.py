@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import random as _random
 
-from . import seating, sessions
+from . import seating, sessions, timetable
 from .errors import ServiceError
 
 
@@ -60,7 +60,7 @@ def save_cohorts(ctx, items: list[dict]) -> list[dict]:
 # ---- planning --------------------------------------------------------------------------
 def _halls(ctx, hall_ids) -> list[dict]:
     """The halls to seat students in, in order, with their shape (seats per row)."""
-    halls = ctx.db.all(f"""SELECT h.id, h.name, h.mix_stages, l.name AS location_name FROM halls h
+    halls = ctx.db.all(f"""SELECT h.id, h.name, h.mix_stages, h.department, l.name AS location_name FROM halls h
                            LEFT JOIN locations l ON l.id = h.location_id WHERE {sessions.ON}
                            ORDER BY COALESCE(l.position, 1e9), h.position, h.id""")
     if hall_ids:
@@ -78,7 +78,7 @@ def _clean_groups(groups) -> list[dict]:
         raise ServiceError("no_students", "Add the students first")
     out = []
     for g in groups:
-        x = seating.group(g.get("department", g.get("specialty", "")), g.get("stage", ""))
+        x = seating.group(g.get("department", g.get("specialty", "")), g.get("stage", ""), g.get("subject", ""))
         try:
             n = int(g.get("students") or 0)
         except (TypeError, ValueError):
@@ -240,7 +240,7 @@ def preview(ctx, groups: list, shifts: list, hall_ids: list | None = None, optio
 
     out_shifts, unplaced_total, clashes = [], 0, 0
     for s, counts in zip(shifts, parts):
-        used, grids, left, mixflags = _plan_shift(halls, counts, groups, rules, opts, rnd)
+        used, grids, left, mixflags = _plan_shift(_by_department(halls, counts, groups), counts, groups, rules, opts, rnd)
         hs = []
         for h, g in zip(used, grids):
             per = {}
@@ -266,6 +266,22 @@ def preview(ctx, groups: list, shifts: list, hall_ids: list | None = None, optio
             "students": sum(g["students"] for g in groups), "unplaced": unplaced_total, "clashes": clashes,
             "halls": [{"id": h["id"], "name": h["name"], "location_name": h["location_name"],
                        "capacity": h["capacity"], "rule": rules[h["id"]]} for h in halls]}
+
+
+def _by_department(halls, counts, groups):
+    """A shift's halls in the order they are filled: halls of its departments first (the department
+    with most students first), then halls for everyone, then other departments' halls."""
+    size: dict[str, int] = {}
+    for gi, n in counts.items():
+        d = groups[gi]["specialty"]
+        if n and d:
+            size[d] = size.get(d, 0) + n
+    rank = {d: i for i, d in enumerate(sorted(size, key=lambda d: -size[d]))}
+
+    def key(h):
+        d = h.get("department") or ""
+        return (0, rank[d]) if d in rank else (1, 0) if not d else (2, 0)
+    return sorted(halls, key=key)  # stable: the halls' own order within each part
 
 
 def _mixes(grid, groups) -> bool:
@@ -301,12 +317,15 @@ def apply(ctx, day: str, groups: list, shifts: list, hall_ids: list | None = Non
         sid = ctx.db.scalar("SELECT id FROM sessions WHERE exam_id = ? AND day = ? AND period = ? AND start_time = ?",
                             (eid, day, period, s["start_time"]))
         hall_list = [h["id"] for h in s["halls"]]
+        # the session's note names the subjects sat in it (from the timetable)
+        subjects = list(dict.fromkeys(gs[int(gi)].get("subject", "") for gi in s["counts"]))
+        note = " · ".join(x for x in subjects if x)[:200]
         if sid:
-            sessions.update(ctx, sid, end_time=s["end_time"], hall_ids=hall_list)
+            sessions.update(ctx, sid, end_time=s["end_time"], hall_ids=hall_list, **({"note": note} if note else {}))
             reused += 1
         else:
             sid = sessions.create(ctx, day=day, period=period, start_time=s["start_time"], end_time=s["end_time"],
-                                  hall_ids=hall_list, open=False)["id"]
+                                  hall_ids=hall_list, open=False, note=note)["id"]
             made += 1
         ids.append(sid)
         with ctx.db.tx() as db:
@@ -345,3 +364,29 @@ def short_label(there: list[dict]) -> str:
         by.setdefault(g["specialty"], []).append(g["stage"])
     return " · ".join((f"{sp}: " if sp else "") + "/".join(x for x in st if x) if any(st) else sp
                       for sp, st in by.items())
+
+
+# ---- from the timetable ----------------------------------------------------------------
+def _from_timetable(ctx, day: str) -> tuple[list[dict], list[dict], list[dict]]:
+    """The groups and shifts of a day of the timetable: one shift per sitting."""
+    blocks = timetable.blocks(ctx, day)
+    if not blocks:
+        raise ServiceError("no_timetable", "No exams on this day in the timetable", {"day": day})
+    groups = [{"department": e["department"], "stage": e["stage"], "subject": e["subject"], "students": e["students"], "shift": i}
+              for i, b in enumerate(blocks) for e in b["exams"]]
+    shifts = [{"start_time": b["start_time"], "end_time": b["end_time"]} for b in blocks]
+    return groups, shifts, blocks
+
+
+def preview_day(ctx, day: str, hall_ids: list | None = None, options: dict | None = None,
+                hall_rules: dict | None = None, seed: int | None = None) -> dict:
+    """Seat a day of the timetable: exams at overlapping hours share the halls, the others use them again."""
+    groups, shifts, blocks = _from_timetable(ctx, day)
+    plan = preview(ctx, groups, shifts, hall_ids, options, hall_rules, seed)
+    return {**plan, "day": day, "blocks": blocks}
+
+
+def apply_day(ctx, day: str, hall_ids: list | None = None, options: dict | None = None,
+              hall_rules: dict | None = None, seed: int | None = None) -> dict:
+    groups, shifts, _ = _from_timetable(ctx, day)
+    return apply(ctx, day, groups, shifts, hall_ids, options, hall_rules, seed)

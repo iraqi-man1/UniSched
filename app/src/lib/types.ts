@@ -19,7 +19,7 @@ export interface Staff {
 
 export type RowKind = "stage" | "subject" | "specialty" | "empty" | "mixed";
 /** a group of students: a department (or subject) and a stage, either may be empty */
-export interface SeatGroup { specialty: string; stage: string }
+export interface SeatGroup { specialty: string; stage: string; subject?: string }
 export type MixRule = "allow" | "forbid" | "auto";
 export interface HallRow { id?: number; idx?: number; kind: RowKind; label: string; seats: number; stage?: string;
   /** seated seat by seat for this session (front to back) */
@@ -56,7 +56,17 @@ export interface Hall {
   mix_stages: "" | MixRule;
   mix_rule: MixRule;
   mixed: boolean;
+  /** a department's own hall: filled with its students first ("" = for everyone) */
+  department: string;
 }
+
+export interface TimetableEntry { id: number; day: string; start_time: string; end_time: string; department: string; stage: string; subject: string; students: number }
+export interface TimetableBlock { start_time: string; end_time: string; exams: TimetableEntry[]; students: number }
+export interface TimetableDay { day: string; blocks: TimetableBlock[] }
+export type TimetableProblem =
+  | { code: "double"; day: string; group: string; ids: number[]; a: string; b: string }
+  | { code: "no_students"; day: string; group: string; ids: number[] }
+  | { code: "short"; day: string; start_time: string; end_time: string; students: number; seats: number; ids: number[] };
 
 export interface Cohort { id?: number; department: string; stage: string; students: number }
 export type SeatMode = "seat" | "row";
@@ -68,6 +78,7 @@ export interface PlanHall {
 }
 export interface PlanShift { start_time: string; end_time: string; counts: Record<string, number>; halls: PlanHall[]; students: number; unplaced: Record<string, number> }
 export interface Plan {
+  day?: string; blocks?: TimetableBlock[];
   groups: PlanGroup[]; shifts: PlanShift[]; options: SeatingRules; seats: number; students: number; unplaced: number; clashes: number;
   halls: { id: number; name: string; location_name: string | null; capacity: number; rule: MixRule }[];
 }

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { Check, Dices, GraduationCap, Plus, Save, Sparkles, Trash2, TriangleAlert, Wand2, X } from "lucide-react";
+import { CalendarRange, Check, Dices, GraduationCap, Plus, Save, Sparkles, Trash2, TriangleAlert, Wand2, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { useI18n } from "../lib/i18n";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn, num } from "../lib/utils";
 import { dayLabel, hoursText, today } from "../lib/dates";
 import { navigate } from "../lib/router";
-import type { Cohort, MixRule, Plan, PlanHall, PlanInput, SeatingRules, SeatMode } from "../lib/types";
+import type { Cohort, MixRule, Plan, PlanHall, PlanInput, SeatingRules, SeatMode, TimetableDay, TimetableEntry } from "../lib/types";
 import { Card, CardHeader, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
@@ -20,6 +20,7 @@ import { useToast } from "../components/ui/toast";
 import { HallPicker } from "../components/HallPicker";
 import { TimeInput } from "../components/SessionBar";
 import { SEAT_COLORS, SeatMap } from "../components/SeatPlan";
+import { TimetableCard } from "../components/Timetable";
 
 const ORDINALS = {
   ar: ["الأولى", "الثانية", "الثالثة", "الرابعة", "الخامسة", "السادسة"],
@@ -39,20 +40,25 @@ const toDepts = (list: Cohort[]): Dept[] => {
 };
 const toCohorts = (ds: Dept[]): Cohort[] =>
   ds.flatMap((d) => d.stages.filter((s) => s.stage.trim() || d.name.trim()).map((s) => ({ department: d.name.trim(), stage: s.stage.trim(), students: s.students })));
-const groupName = (c: { department?: string; specialty?: string; stage: string }) =>
+export const groupName = (c: { department?: string; specialty?: string; stage: string }) =>
   [c.department ?? c.specialty, c.stage].filter(Boolean).join(" — ");
 
-export default function StudentsPage() {
+type Tab = "list" | "timetable" | "seating";
+export default function StudentsPage({ id }: { id?: string }) {
   const { t } = useI18n();
   const saved = useAsync(() => api.students.list());
   useDataChanged(() => saved.reload());
+  const tab: Tab = id === "timetable" || id === "seating" ? id : "list";
   return (
     <Page>
-      <PageHeader title={t("page.students")} subtitle={t("stu.subtitle")} />
-      <div className="grid gap-4 2xl:grid-cols-[30rem_minmax(0,1fr)]">
-        <StudentsCard list={saved.data ?? null} onSaved={saved.reload} />
-        <Planner cohorts={saved.data ?? null} />
-      </div>
+      <PageHeader title={t("page.students")} subtitle={t("stu.subtitle")} actions={
+        <Segmented<Tab> value={tab} onChange={(v) => navigate("students", v === "list" ? undefined : v)}
+          options={[{ value: "list", label: t("stu.title"), icon: <GraduationCap /> }, { value: "timetable", label: t("tt.title"), icon: <CalendarRange /> },
+            { value: "seating", label: t("plan.seatingTab"), icon: <Wand2 /> }]} />
+      } />
+      {tab === "list" && <div className="max-w-3xl"><StudentsCard list={saved.data ?? null} onSaved={saved.reload} /></div>}
+      {tab === "timetable" && <TimetableCard cohorts={saved.data ?? null} />}
+      {tab === "seating" && <Planner cohorts={saved.data ?? null} />}
     </Page>
   );
 }
@@ -128,7 +134,7 @@ function StudentsCard({ list, onSaved }: { list: Cohort[] | null; onSaved: () =>
 }
 
 // ---- the planner ---------------------------------------------------------------------
-interface Saved { day: string; shifts: { start_time: string; end_time: string }[]; hall_ids: number[]; options: Partial<SeatingRules> }
+interface Saved { source?: "timetable" | "manual"; day: string; shifts: { start_time: string; end_time: string }[]; hall_ids: number[]; options: Partial<SeatingRules> }
 const KEY = "unisched.planner";
 const load = (): Saved => {
   try { const s = JSON.parse(localStorage.getItem(KEY) || "null"); if (s?.shifts?.length) return s; } catch { /* default */ }
@@ -141,7 +147,8 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
   const confirm = useConfirm();
   const halls = useAsync(() => api.halls.list());
   const general = useAsync(() => api.seating.rules());
-  useDataChanged(() => halls.reload());
+  const days = useAsync(() => api.timetable.days());
+  useDataChanged(() => { halls.reload(); days.reload(); });
   const [s, setS] = useState<Saved>(load);
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(s)); }, [s]);
   const [off, setOff] = useState<Set<string>>(new Set());      // groups not sitting this exam
@@ -154,11 +161,23 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
   const keyOf = (c: Cohort) => `${c.department}\u0000${c.stage}`;
   const chosen = (cohorts ?? []).filter((c) => c.students > 0 && !off.has(keyOf(c)));
 
+  const fromTable = (s.source ?? "timetable") === "timetable";
+  const tday = days.data?.find((d) => d.day === s.day) ?? null;
+  const dayInput = (random: boolean, sd: number | undefined) => ({
+    day: s.day, hall_ids: s.hall_ids.length ? s.hall_ids : null, options: { ...opts, random }, hall_rules: hallRules, seed: sd,
+  });
   const input = (random = seed !== undefined, sd = seed): PlanInput => ({
     groups: chosen.map((c) => ({ department: c.department, stage: c.stage, students: c.students, shift: pin[keyOf(c)] ?? null })),
     shifts: s.shifts, hall_ids: s.hall_ids.length ? s.hall_ids : null, options: { ...opts, random }, hall_rules: hallRules, seed: sd,
   });
   const run = async (random = false) => {
+    if (fromTable) {
+      if (!tday) { toast.info(t("tt.pickDay")); return; }
+      const sd = random ? Math.floor(Math.random() * 1e9) : seed;
+      setBusy(true);
+      try { setPlan(await api.planner.previewDay(dayInput(random || seed !== undefined, sd))); if (random) setSeed(sd); } catch (e) { toast.fail(e); } finally { setBusy(false); }
+      return;
+    }
     if (!chosen.length) { toast.info(t("plan.pick")); return; }
     if (s.shifts.length > 1 && s.shifts.some((x) => !x.start_time || !x.end_time)) { toast.info(t("plan.needTimes")); return; }
     const sd = random ? Math.floor(Math.random() * 1e9) : seed;
@@ -166,17 +185,17 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
     try { setPlan(await api.planner.preview(input(random || seed !== undefined, sd))); if (random) setSeed(sd); } catch (e) { toast.fail(e); } finally { setBusy(false); }
   };
   // the seating follows every change of the inputs once it has been worked out
-  const sig = JSON.stringify([chosen.map(keyOf), pin, s, hallRules, cohorts]);
+  const sig = JSON.stringify([chosen.map(keyOf), pin, s, hallRules, cohorts, tday]);
   useEffect(() => { if (plan) void run(); }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const apply = async () => {
     if (!plan) return;
     if (!s.day) { toast.info(t("plan.needDay")); return; }
-    if (s.shifts.some((x) => !x.start_time || !x.end_time)) { toast.info(t("plan.needTimes")); return; }
+    if (!fromTable && s.shifts.some((x) => !x.start_time || !x.end_time)) { toast.info(t("plan.needTimes")); return; }
     if (!(await confirm({ title: t("plan.apply"), body: t("plan.applyBody", { day: dayLabel(s.day, lang) }), confirm: t("plan.apply") }))) return;
     setBusy(true);
     try {
-      const r = await api.planner.apply({ ...input(), day: s.day });
+      const r = fromTable ? await api.planner.applyDay(dayInput(seed !== undefined, seed)) : await api.planner.apply({ ...input(), day: s.day });
       dataChanged();
       toast.success(t("plan.applied", { n: r.planned.length }), { label: t("plan.goDist"), run: () => navigate("distribution") });
     } catch (e) { toast.fail(e); } finally { setBusy(false); }
@@ -200,6 +219,13 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
         <Button size="sm" variant="primary" disabled={busy || !plan || !plan.shifts.some((x) => x.halls.length)} onClick={apply}><Check />{t("plan.apply")}</Button>
       </>} />
       <div className="grid gap-5 p-4 lg:grid-cols-2">
+        <section className="grid gap-1.5 lg:col-span-2">
+          <span className="text-[13px] font-semibold">{t("tt.source")}</span>
+          <Segmented size="sm" className="w-fit" value={s.source ?? "timetable"} onChange={(v) => { setPlan(null); setS((x) => ({ ...x, source: v })); }}
+            options={[{ value: "timetable" as const, label: t("tt.fromTable") }, { value: "manual" as const, label: t("tt.manual") }]} />
+          <span className="text-xs text-muted">{t(fromTable ? "tt.fromTableHint" : "tt.manualHint")}</span>
+        </section>
+        {fromTable ? <TableDay days={days.data ?? null} day={s.day} onDay={(day) => setS((x) => ({ ...x, day }))} plan={plan} /> : <>
         {/* who */}
         <section className="grid content-start gap-2">
           <h4 className="text-[13px] font-semibold">{t("plan.who")}</h4>
@@ -248,6 +274,7 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
           ))}
           {s.shifts.length < 8 && <Button size="sm" variant="subtle" className="w-fit" onClick={addShift}><Plus />{t("plan.addShift")}</Button>}
         </section>
+        </>}
 
         {/* rules */}
         <section className="grid content-start gap-3 lg:col-span-2">
@@ -282,6 +309,54 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
   );
 }
 
+/** A day of the timetable: pick the day, see its sittings (exams at overlapping hours sit together). */
+function TableDay({ days, day, onDay, plan }: { days: TimetableDay[] | null; day: string; onDay: (d: string) => void; plan: Plan | null }) {
+  const { t, lang } = useI18n();
+  useEffect(() => { if (days?.length && !days.some((d) => d.day === day)) onDay(days[0].day); }, [days, day, onDay]);
+  if (!days) return <Skeleton className="h-24 lg:col-span-2" />;
+  if (!days.length) return (
+    <p className="rounded-md border border-dashed border-border-strong/70 p-4 text-center text-[13px] text-muted lg:col-span-2">
+      {t("tt.emptyBody")} <button className="font-semibold text-accent hover:underline" onClick={() => navigate("students", "timetable")}>{t("tt.title")}</button>
+    </p>
+  );
+  const cur = days.find((d) => d.day === day);
+  const color = (e: TimetableEntry) => {
+    const gi = plan?.groups.findIndex((g) => g.specialty === e.department && g.stage === e.stage && (g.subject ?? "") === e.subject) ?? -1;
+    return gi >= 0 ? SEAT_COLORS[gi % SEAT_COLORS.length] : undefined;
+  };
+  return (
+    <section className="grid content-start gap-3 lg:col-span-2">
+      <h4 className="text-[13px] font-semibold">{t("plan.day")}</h4>
+      <div className="flex flex-wrap gap-1.5">
+        {days.map((d) => (
+          <button key={d.day} onClick={() => onDay(d.day)}
+            className={cn("u-press rounded-md border px-2.5 py-1 text-[12.5px]", d.day === day ? "border-brand bg-brand text-brand-fg" : "border-border hover:bg-surface-2")}>
+            {dayLabel(d.day, lang)} <span className="opacity-70">· {d.blocks.reduce((n, b) => n + b.exams.length, 0)}</span>
+          </button>
+        ))}
+      </div>
+      {cur && <div className="grid gap-2 md:grid-cols-2">
+        {cur.blocks.map((b, i) => (
+          <div key={i} className="rounded-lg border border-border p-3">
+            <div className="mb-1.5 flex items-baseline gap-2">
+              <span className="text-[13px] font-semibold">{t("tt.sitting", { n: i + 1 })}</span>
+              <span className="text-xs text-muted">{hoursText(b, lang)} · {t("stu.total", { n: num(b.students) })}</span>
+            </div>
+            {b.exams.map((e) => (
+              <div key={e.id} className="flex items-center gap-2 py-0.5 text-[12.5px]">
+                <span className="size-2.5 shrink-0 rounded-sm" style={{ background: color(e) ?? "var(--border-strong)" }} />
+                <span className="flex-1 truncate">{groupName(e)}{e.subject && <span className="text-muted"> · {e.subject}</span>}</span>
+                <span className="text-muted">{hoursText(e, lang)}</span>
+                <span className={cn("w-10 text-end tabular", !e.students && "text-danger")}>{num(e.students)}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>}
+    </section>
+  );
+}
+
 function PlanView({ plan, hallRules, setHallRules, mixOptions }: {
   plan: Plan; hallRules: Record<number, MixRule>; setHallRules: (f: (r: Record<number, MixRule>) => Record<number, MixRule>) => void;
   mixOptions: { value: MixRule; label: string }[];
@@ -299,7 +374,7 @@ function PlanView({ plan, hallRules, setHallRules, mixOptions }: {
           {plan.groups.map((g, i) => (
             <span key={i} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-xs">
               <span className="grid size-4 place-items-center rounded-sm text-[10px] font-bold text-[#1d2430]" style={{ background: SEAT_COLORS[i % SEAT_COLORS.length] }}>{i + 1}</span>
-              {groupName(g)}
+              {groupName(g)}{g.subject && <span className="text-muted">· {g.subject}</span>}
             </span>
           ))}
         </div>

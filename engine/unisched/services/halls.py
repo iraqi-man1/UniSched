@@ -107,6 +107,8 @@ def _clean(data: dict, partial: bool = False) -> dict:
         d["location_id"] = int(data["location_id"]) if data["location_id"] else None
     if "proctors_auto" in data:
         d["proctors_auto"] = 1 if data["proctors_auto"] else 0
+    if "department" in data:  # a department's own hall ('' = for everyone)
+        d["department"] = " ".join(str(data["department"] or "").split())[:80]
     if "mix_stages" in data:
         m = data["mix_stages"] or ""
         if m not in ("", *seating.RULES):
@@ -262,7 +264,7 @@ def update(ctx, id: int, data: dict) -> dict:
 def duplicate(ctx, id: int) -> dict:
     h = get(ctx, id)
     return create(ctx, {"name": f"{h['name']} (2)", "location_id": h["location_id"], "notes": h["notes"],
-                        "floor": h["floor"], "mix_stages": h["mix_stages"],
+                        "floor": h["floor"], "mix_stages": h["mix_stages"], "department": h["department"],
                         "proctors_needed": h["proctors_needed"], "rows": _base_rows(ctx, id)})
 
 
@@ -312,13 +314,13 @@ def restore(ctx, snapshot: list[dict]) -> dict:
             if db.conn.execute("SELECT 1 FROM halls WHERE id = ?", (h["id"],)).fetchone():
                 continue
             db.conn.execute(
-                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active, proctors_auto, group_id, group_name, mix_stages) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO halls (id, name, location_id, floor, proctors_needed, notes, position, active, proctors_auto, group_id, group_name, mix_stages, department) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (h["id"], h["name"], h.get("location_id") if h.get("location_id") and db.conn.execute(
                     "SELECT 1 FROM locations WHERE id = ?", (h["location_id"],)).fetchone() else None,
                  h.get("floor", 0), h["proctors_needed"], h.get("notes", ""), h.get("position", 0),
                  1 if h.get("active", True) else 0, 1 if h.get("proctors_auto", True) else 0,
-                 h.get("group_id"), h.get("group_name", ""), h.get("mix_stages", "")),
+                 h.get("group_id"), h.get("group_name", ""), h.get("mix_stages", ""), h.get("department", "")),
             )
             _write_rows(db, h["id"], _clean_rows(h.get("rows", [])))
             for p in h.get("proctors", []):
@@ -479,10 +481,10 @@ def split(ctx, id: int, sectors: list) -> dict:
         for name, chunk in zip(names[1:], chunks[1:]):
             new = db.conn.execute(
                 """INSERT INTO halls (name, location_id, floor, proctors_needed, notes, position, active,
-                                      proctors_auto, group_id, group_name, mix_stages)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                                      proctors_auto, group_id, group_name, mix_stages, department)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (f"{base} — {name}", h["location_id"], h["floor"], needed(chunk), h["notes"], h["position"],
-                 1 if h["active"] else 0, 1 if h["proctors_auto"] else 0, h["id"], base, h["mix_stages"])).lastrowid
+                 1 if h["active"] else 0, 1 if h["proctors_auto"] else 0, h["id"], base, h["mix_stages"], h["department"])).lastrowid
             _write_rows(db, new, chunk)
             ids.append(new)
         # sessions that pick their halls keep the whole hall: every sector

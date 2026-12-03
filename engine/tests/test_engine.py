@@ -686,3 +686,59 @@ def test_planner_row_by_row(d):
     assert call(d, "seating.setRules", data={"mode": "row"})["mode"] == "row"
     with pytest.raises(ServiceError):
         call(d, "planner.preview", groups=groups, shifts=[{"start_time": "", "end_time": ""}], options={"mode": "column"})
+
+
+def test_timetable_drives_the_day(d):
+    from unisched.services.timetable import parse_day, parse_time
+    assert parse_time("8:30 ص") == "08:30" and parse_time("1:30 م") == "13:30" and parse_time("٢:٠٠") == "14:00"
+    assert parse_time("13:15") == "13:15" and parse_time("12:00 م") == "12:00" and parse_time("x") == ""
+    assert parse_day("6/12/2026") == "2026-12-06" and parse_day("2026/12/6") == "2026-12-06" and parse_day("31/2/2026") == ""
+
+    for i in range(3):
+        call(d, "halls.create", data={"name": f"عامة{i}", "rows": [{"kind": "stage", "label": "", "seats": 6}] * 5})
+    own = call(d, "halls.create", data={"name": "قاعة الفيزياء", "department": "فيزياء",
+                                         "rows": [{"kind": "stage", "label": "", "seats": 6}] * 5})
+    assert own["department"] == "فيزياء"
+    call(d, "students.save", items=[
+        {"department": "حاسوب", "stage": "الثانية", "students": 30},
+        {"department": "رياضيات", "stage": "الأولى", "students": 25},
+        {"department": "فيزياء", "stage": "الثالثة", "students": 20},
+    ])
+    r = call(d, "timetable.import", rows=[
+        {"day": "6/12/2026", "start_time": "8:30 ص", "end_time": "10:30 ص", "department": "حاسوب", "stage": "الثانية", "subject": "برمجة"},
+        {"day": "2026-12-06", "start_time": "9:00", "end_time": "11:00", "department": "رياضيات", "stage": "الأولى", "subject": "تفاضل"},
+        {"day": "2026-12-06", "start_time": "12:00 م", "end_time": "2:00 م", "department": "فيزياء", "stage": "الثالثة", "subject": "كهرباء"},
+        {"day": "غلط", "start_time": "9", "end_time": "10", "department": "س", "stage": "1"},
+    ])
+    assert r["added"] == 3 and len(r["skipped"]) == 1
+    assert call(d, "timetable.import", rows=[{"day": "2026-12-06", "start_time": "09:00", "end_time": "11:00",
+                                              "department": "رياضيات", "stage": "الأولى", "subject": "تفاضل"}])["added"] == 0
+    days = call(d, "timetable.days")
+    assert len(days) == 1 and [(b["start_time"], b["end_time"], b["students"]) for b in days[0]["blocks"]] == \
+        [("08:30", "11:00", 55), ("12:00", "14:00", 20)]
+    assert call(d, "timetable.problems") == []
+
+    # a stage with two exams at once is a problem
+    x = call(d, "timetable.create", data={"day": "2026-12-06", "start_time": "10:00", "end_time": "11:30",
+                                          "department": "حاسوب", "stage": "الثانية", "subject": "شبكات"})
+    assert [p["code"] for p in call(d, "timetable.problems")] == ["double"]
+    call(d, "timetable.delete", ids=[x["id"]])
+
+    p = call(d, "planner.previewDay", day="2026-12-06", options={"mix": "allow"})
+    s1, s2 = p["shifts"]
+    assert (s1["start_time"], s1["end_time"], s1["students"]) == ("08:30", "11:00", 55)
+    assert s2["students"] == 20 and p["unplaced"] == 0
+    # physics fills its own hall first
+    assert s2["halls"][0]["name"] == "قاعة الفيزياء"
+    assert p["groups"][0]["subject"] == "برمجة"
+
+    r = call(d, "planner.applyDay", day="2026-12-06", options={"mix": "allow"})
+    assert r["created"] == 2
+    ses = {s["start_time"]: s for s in call(d, "sessions.list") if s["day"] == "2026-12-06"}
+    assert ses["08:30"]["end_time"] == "11:00" and "برمجة" in ses["08:30"]["note"] and ses["12:00"]["note"] == "كهرباء"
+    # the seats keep the subject for the door cards
+    call(d, "sessions.open", id=ses["12:00"]["id"])
+    h = call(d, "halls.get", id=own["id"])
+    assert any(g and g.get("subject") == "كهرباء" for row in h["rows"] for g in (row["seq"] or []))
+    x = call(d, "timetable.exportExcel")
+    assert x["bytes"] > 1000

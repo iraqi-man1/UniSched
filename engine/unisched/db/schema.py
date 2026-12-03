@@ -165,6 +165,22 @@ MIGRATIONS: list[list[str]] = [
             position INTEGER NOT NULL DEFAULT 0
         )""",
     ],
+    # 8: the exam timetable (who sits which subject when) and halls that belong to a department
+    [
+        """CREATE TABLE timetable (
+            id INTEGER PRIMARY KEY,
+            exam_id INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+            day TEXT NOT NULL,
+            start_time TEXT NOT NULL,
+            end_time TEXT NOT NULL,
+            department TEXT NOT NULL DEFAULT '',
+            stage TEXT NOT NULL DEFAULT '',
+            subject TEXT NOT NULL DEFAULT ''
+        )""",
+        "CREATE INDEX timetable_by_day ON timetable (exam_id, day, start_time)",
+        # '' = a hall for everyone; a department's own halls are filled with its students first
+        "ALTER TABLE halls ADD COLUMN department TEXT NOT NULL DEFAULT ''",
+    ],
 ]
 
 

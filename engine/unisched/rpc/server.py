@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from ..db.schema import Database
-from ..services import app, data, demo, distribution, halls, locations, planner, reports, seating, sessions, staff, updates
+from ..services import app, data, demo, distribution, halls, locations, planner, reports, seating, sessions, staff, timetable, updates
 from ..services.errors import ServiceError
 
 
@@ -49,6 +49,10 @@ METHODS = {
     "halls.split": halls.split, "halls.resetSeating": halls.reset_seating, "halls.merge": halls.merge,
     "students.list": planner.cohorts, "students.save": planner.save_cohorts,
     "planner.preview": planner.preview, "planner.apply": planner.apply,
+    "planner.previewDay": planner.preview_day, "planner.applyDay": planner.apply_day,
+    "timetable.list": timetable.list_, "timetable.create": timetable.create, "timetable.update": timetable.update,
+    "timetable.delete": timetable.delete, "timetable.restore": timetable.restore, "timetable.import": timetable.import_rows,
+    "timetable.days": timetable.days, "timetable.problems": timetable.problems, "timetable.exportExcel": timetable.export_excel,
     "seating.rules": seating.rules, "seating.setRules": seating.set_rules,
     "halls.proctorRule": halls.proctor_rule, "halls.setProctorRule": halls.set_proctor_rule,
     "sessions.state": sessions.state, "sessions.list": sessions.list_, "sessions.create": sessions.create,

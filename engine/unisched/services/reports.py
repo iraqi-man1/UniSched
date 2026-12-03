@@ -650,7 +650,7 @@ def render_pdf(ctx, model: dict) -> bytes:
                 story.append(rt)
             if legend:
                 story.append(Spacer(1, 2 * mm))
-                story.append(_P("   ·   ".join(f"{k} = {' — '.join(x for x in (g['specialty'], g['stage']) if x)}"
+                story.append(_P("   ·   ".join(f"{k} = {' — '.join(x for x in (g['specialty'], g['stage']) if x)}{' (' + g['subject'] + ')' if g.get('subject') else ''}"
                                                for k, g in enumerate(legend, 1)),
                                 st("lg", align=TA_CENTER, color=colors.HexColor("#5d6573")), width))
             story.append(Spacer(1, 6 * mm))

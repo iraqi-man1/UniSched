@@ -59,8 +59,15 @@ def rule_for(ctx, hall_value: str) -> str:
 
 
 # ---- groups ----------------------------------------------------------------------------
-def group(specialty: str = "", stage: str = "") -> dict:
-    return {"specialty": " ".join(str(specialty or "").split())[:80], "stage": " ".join(str(stage or "").split())[:40]}
+def group(specialty: str = "", stage: str = "", subject: str = "") -> dict:
+    g = {"specialty": " ".join(str(specialty or "").split())[:80], "stage": " ".join(str(stage or "").split())[:40]}
+    if subject:  # the subject they sit (from the timetable), shown on the door cards
+        g["subject"] = " ".join(str(subject).split())[:80]
+    return g
+
+
+def same(a: dict, b: dict) -> bool:
+    return a["specialty"] == b["specialty"] and a["stage"] == b["stage"]
 
 
 def name(g: dict | None) -> str:
@@ -82,7 +89,7 @@ def clash(a: dict | None, b: dict | None, mix: bool, same_stage: bool = False) -
     """May these two not sit next to each other?"""
     if not a or not b:
         return False
-    if a == b:
+    if same(a, b):
         return True
     if a["specialty"] and a["specialty"] == b["specialty"]:
         # same specialty: only a clash when stages are the same, or mixing is not allowed
@@ -103,7 +110,8 @@ def load_seq(raw: str) -> list[dict | None] | None:
 
 
 def dump_seq(seq: list[dict | None]) -> str:
-    return json.dumps([[g["specialty"], g["stage"]] if g else None for g in seq], ensure_ascii=False)
+    return json.dumps([([g["specialty"], g["stage"], g["subject"]] if g.get("subject") else [g["specialty"], g["stage"]])
+                       if g else None for g in seq], ensure_ascii=False)
 
 
 # ---- whole rows (the hall's own structure) ---------------------------------------------

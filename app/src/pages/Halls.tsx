@@ -518,6 +518,7 @@ function HallEditor({ id }: { id: number }) {
   const locs = useAsync(() => api.locations.list());
   const sugg = useAsync(() => api.halls.suggestions());
   const rule = useAsync(() => api.halls.proctorRule());
+  const cohorts = useAsync(() => api.students.list());
   const [splitting, setSplitting] = useState(false);
   const merge = useMerge();
   const [f, setF] = useState<Hall | null>(null);
@@ -617,7 +618,12 @@ function HallEditor({ id }: { id: number }) {
               <ProctorsAutoNote rule={rule.data ?? null} seats={seatsNow} auto={f.proctors_auto}
                 onAuto={(v) => setF({ ...f, proctors_auto: v, proctors_needed: v ? (neededFor(rule.data, seatsNow) ?? f.proctors_needed) : f.proctors_needed })} />
             </Field>
-            <Field label={t("halls.mixStages")} className="sm:col-span-2 2xl:col-span-4">
+            <Field label={t("halls.department")} hint={t("halls.departmentHint")} className="sm:col-span-2">
+              <Select<string> value={f.department} onChange={(v) => setF({ ...f, department: v })}
+                options={[{ value: "", label: t("halls.forAll") }, ...[...new Set([...(cohorts.data ?? []).map((c) => c.department).filter(Boolean), ...(f.department ? [f.department] : [])])].map((d) => ({ value: d, label: d }))]}
+                other={(v) => setF({ ...f, department: v })} otherLabel={t("tt.otherDept")} />
+            </Field>
+            <Field label={t("halls.mixStages")} className="sm:col-span-2">
               <Segmented<"" | MixRule> size="sm" className="w-fit" value={f.mix_stages} onChange={(v) => setF({ ...f, mix_stages: v })}
                 options={[{ value: "", label: t("mix.general") }, { value: "allow", label: t("mix.allow") }, { value: "forbid", label: t("mix.forbid") }, { value: "auto", label: t("mix.auto") }]} />
             </Field>
@@ -726,7 +732,7 @@ function HallEditor({ id }: { id: number }) {
 }
 
 const pick = (h: Hall) => ({ name: h.name, location_id: h.location_id, floor: h.floor, proctors_needed: h.proctors_needed, proctors_auto: h.proctors_auto,
-  mix_stages: h.mix_stages, rows: h.rows.map(({ kind, label, seats, stage }) => ({ kind, label, seats, stage: stage ?? "" })) });
+  mix_stages: h.mix_stages, department: h.department, rows: h.rows.map(({ kind, label, seats, stage }) => ({ kind, label, seats, stage: stage ?? "" })) });
 
 /** A hall seated seat by seat for the open session (by the students' seating): its seats and a reset. */
 function OwnSeating({ hall, onReset }: { hall: Hall; onReset: (h: Hall) => void }) {
