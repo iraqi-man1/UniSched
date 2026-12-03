@@ -18,7 +18,9 @@ from .errors import ServiceError
 
 RULES = ("allow", "forbid", "auto")
 KEY = "seating_rules"
-DEFAULTS = {"mix": "auto", "side": True, "front": True, "same_stage": False}
+# mode: "seat" seats students one by one (groups mix inside a row); "row" gives every row one group
+MODES = ("seat", "row")
+DEFAULTS = {"mix": "auto", "side": True, "front": True, "same_stage": False, "mode": "seat"}
 
 
 # ---- settings --------------------------------------------------------------------------
@@ -32,6 +34,8 @@ def rules(ctx) -> dict:
     out.update({k: r[k] for k in DEFAULTS if k in r})
     if out["mix"] not in RULES:
         out["mix"] = DEFAULTS["mix"]
+    if out["mode"] not in MODES:
+        out["mode"] = DEFAULTS["mode"]
     return out
 
 
@@ -39,7 +43,9 @@ def set_rules(ctx, data: dict) -> dict:
     r = rules(ctx)
     for k in DEFAULTS:
         if k in data:
-            r[k] = data[k] if k == "mix" else bool(data[k])
+            r[k] = data[k] if k in ("mix", "mode") else bool(data[k])
+    if r["mode"] not in MODES:
+        raise ServiceError("bad_value", "mode")
     if r["mix"] not in RULES:
         raise ServiceError("bad_mix", "Unknown setting")
     ctx.db.run("INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -192,6 +198,43 @@ def fill(shape: list[int], quota: dict[int, int], groups: list[dict], mix: bool,
             gi = rnd.choice(top) if rnd and len(top) > 1 else top[0]
             grid[r][s] = gi
             quota[gi] -= 1
+    return grid
+
+
+def fill_rows(shape: list[int], quota: dict[int, int], groups: list[dict], mix: bool, opts: dict,
+              rnd: _random.Random | None = None, grid: list[list[int | None]] | None = None) -> list[list[int | None]]:
+    """Seat students row by row: every row holds one group, and a row's neighbour (the row beside it)
+    holds another. quota is taken from as students sit. A row that is begun is topped up with its group."""
+    grid = grid or [[None] * n for n in shape]
+    side, same_stage = opts.get("side", True), opts.get("same_stage", False)
+
+    def group_of(r):
+        return next((g for g in grid[r] if g is not None), None) if 0 <= r < len(grid) else None
+
+    for r, n in enumerate(shape):
+        if not n:
+            continue
+        g = group_of(r)
+        if g is None:
+            beside = [group_of(x) for x in (r - 1, r + 1) if 0 <= x < len(shape) and shape[x]] if side else []
+            ok = [gi for gi, left in quota.items() if left > 0
+                  and not any(b is not None and clash(groups[gi], groups[b], mix, same_stage) for b in beside)]
+            if not ok:
+                continue
+            if mix:  # mixing allowed is a last resort: another department beside goes first when it is not far behind
+                most = max(quota[gi] for gi in ok)
+                calm = [gi for gi in ok if quota[gi] * 2 >= most and not any(
+                    b is not None and groups[b]["specialty"] and groups[b]["specialty"] == groups[gi]["specialty"] for b in beside)]
+                ok = calm or ok
+            most = max(quota[gi] for gi in ok)
+            top = [gi for gi in ok if quota[gi] == most]
+            g = rnd.choice(top) if rnd and len(top) > 1 else top[0]
+        for s in range(n):
+            if quota.get(g, 0) <= 0:
+                break
+            if grid[r][s] is None:
+                grid[r][s] = g
+                quota[g] -= 1
     return grid
 
 

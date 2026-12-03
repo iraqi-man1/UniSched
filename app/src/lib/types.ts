@@ -59,7 +59,8 @@ export interface Hall {
 }
 
 export interface Cohort { id?: number; department: string; stage: string; students: number }
-export interface SeatingRules { mix: MixRule; side: boolean; front: boolean; same_stage: boolean }
+export type SeatMode = "seat" | "row";
+export interface SeatingRules { mix: MixRule; side: boolean; front: boolean; same_stage: boolean; mode: SeatMode }
 export interface PlanGroup extends SeatGroup { name: string; students: number; shift: number | null }
 export interface PlanHall {
   id: number; name: string; location_name: string | null; grid: (number | null)[][]; capacity: number;

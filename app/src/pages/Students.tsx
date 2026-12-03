@@ -6,7 +6,7 @@ import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn, num } from "../lib/utils";
 import { dayLabel, hoursText, today } from "../lib/dates";
 import { navigate } from "../lib/router";
-import type { Cohort, MixRule, Plan, PlanHall, PlanInput, SeatingRules } from "../lib/types";
+import type { Cohort, MixRule, Plan, PlanHall, PlanInput, SeatingRules, SeatMode } from "../lib/types";
 import { Card, CardHeader, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
@@ -150,7 +150,7 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [seed, setSeed] = useState<number | undefined>(undefined);
   const [busy, setBusy] = useState(false);
-  const opts: SeatingRules = { ...(general.data ?? { mix: "auto", side: true, front: true, same_stage: false }), ...s.options };
+  const opts: SeatingRules = { ...(general.data ?? { mix: "auto", side: true, front: true, same_stage: false, mode: "seat" }), ...s.options };
   const keyOf = (c: Cohort) => `${c.department}\u0000${c.stage}`;
   const chosen = (cohorts ?? []).filter((c) => c.students > 0 && !off.has(keyOf(c)));
 
@@ -252,9 +252,15 @@ function Planner({ cohorts }: { cohorts: Cohort[] | null }) {
         {/* rules */}
         <section className="grid content-start gap-3 lg:col-span-2">
           <h4 className="text-[13px] font-semibold">{t("plan.rules")}</h4>
+          <div className="grid gap-1.5">
+            <span className="text-[13px] font-medium">{t("plan.mode")}</span>
+            <Segmented<SeatMode> size="sm" className="w-fit" value={opts.mode} onChange={(v) => setOpt({ mode: v })}
+              options={[{ value: "seat", label: t("plan.modeSeat") }, { value: "row", label: t("plan.modeRow") }]} />
+            <span className="text-xs text-muted">{t(opts.mode === "row" ? "plan.modeRowHint" : "plan.modeSeatHint")}</span>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Switch checked={opts.side} onChange={(v) => setOpt({ side: v })} label={t("plan.side")} />
-            <Switch checked={opts.front} onChange={(v) => setOpt({ front: v })} label={t("plan.behind")} />
+            <Switch checked={opts.mode === "row" ? false : opts.front} disabled={opts.mode === "row"} onChange={(v) => setOpt({ front: v })} label={t("plan.behind")} />
             <Switch checked={opts.same_stage} onChange={(v) => setOpt({ same_stage: v })} label={t("plan.sameStage")} />
           </div>
           <div className="grid gap-1.5">

@@ -109,7 +109,8 @@ def _clean_shifts(shifts) -> list[dict]:
 
 def _to_shifts(groups, n_shifts, cap, opts) -> tuple[list[dict[int, int]], dict[int, int]]:
     """Which students of which group sit in which shift. A group stays whole where it fits."""
-    lim = math.ceil(cap / 2) if (opts["side"] or opts["front"]) else cap
+    apart = opts["side"] or (opts["front"] and opts.get("mode") != "row")
+    lim = math.ceil(cap / 2) if apart else cap
     strict = opts["mix"] == "forbid"
 
     def cls(g):  # students of one class may not sit together, so one shift holds at most half its seats of them
@@ -166,6 +167,11 @@ def _quotas(counts: dict[int, int], halls: list[dict]) -> list[dict[int, int]]:
 
 
 def _seat(halls, counts, groups, mixflags, opts, rnd):
+    if opts.get("mode") == "row":
+        # row by row: halls fill one after another, each row with one group
+        left = dict(counts)
+        grids = [seating.fill_rows(h["shape"], left, groups, mixflags[h["id"]], opts, rnd) for h in halls]
+        return grids, left
     quotas = _quotas(counts, halls)
     grids, left = [], dict.fromkeys(counts, 0)
     for h, q in zip(halls, quotas):
@@ -215,6 +221,8 @@ def preview(ctx, groups: list, shifts: list, hall_ids: list | None = None, optio
     hall_rules: {hall_id: allow|forbid|auto} for halls that differ from the general mix setting."""
     base = seating.rules(ctx)
     opts = {**base, **{k: v for k, v in (options or {}).items() if k in base}}
+    if opts["mode"] not in seating.MODES:
+        raise ServiceError("bad_value", "mode")
     if opts["mix"] not in seating.RULES:
         raise ServiceError("bad_mix", "Unknown setting")
     groups = _clean_groups(groups)
@@ -242,7 +250,9 @@ def preview(ctx, groups: list, shifts: list, hall_ids: list | None = None, optio
                         per[gi] = per.get(gi, 0) + 1
             if not per:
                 continue
-            c = seating.grid_clashes(h["shape"], g, groups, mixflags[h["id"]], opts)
+            # row by row, one behind the other in a row is the same group by design
+            c = seating.grid_clashes(h["shape"], g, groups, mixflags[h["id"]],
+                                     {**opts, "front": False} if opts["mode"] == "row" else opts)
             clashes += c
             hs.append({"id": h["id"], "name": h["name"], "location_name": h["location_name"], "grid": g,
                        "capacity": h["capacity"], "students": sum(per.values()),

@@ -664,3 +664,25 @@ def test_row_stage_and_mix_setting(d):
     assert call(d, "seating.setRules", data={"mix": "allow"})["mix"] == "allow"
     assert call(d, "halls.update", id=h["id"], data={"mix_stages": ""})["mix_rule"] == "allow"
     assert "الثانية" in call(d, "halls.suggestions")["stage"]
+
+
+def test_planner_row_by_row(d):
+    for i in range(2):
+        call(d, "halls.create", data={"name": f"ق{i}", "rows": [{"kind": "stage", "label": "", "seats": 5}] * 6})
+    groups = [{"department": "تحليلات", "stage": "الثانية", "students": 22},
+              {"department": "حاسبات", "stage": "الثانية", "students": 18},
+              {"department": "", "stage": "الأولى", "students": 12}]
+    p = call(d, "planner.preview", groups=groups, shifts=[{"start_time": "08:30", "end_time": "10:30"}],
+             options={"mode": "row", "mix": "forbid"})
+    assert p["unplaced"] == 0 and p["clashes"] == 0 and p["options"]["mode"] == "row"
+    for h in p["shifts"][0]["halls"]:
+        held = [{g for g in row if g is not None} for row in h["grid"]]
+        assert all(len(x) <= 1 for x in held)  # one group a row
+        for a, b in zip(held, held[1:]):
+            assert not (a and b and a == b)  # the row beside holds another group
+    # halls fill one after another: the first is full before the second is used
+    first = p["shifts"][0]["halls"][0]
+    assert first["students"] == first["capacity"]
+    assert call(d, "seating.setRules", data={"mode": "row"})["mode"] == "row"
+    with pytest.raises(ServiceError):
+        call(d, "planner.preview", groups=groups, shifts=[{"start_time": "", "end_time": ""}], options={"mode": "column"})
