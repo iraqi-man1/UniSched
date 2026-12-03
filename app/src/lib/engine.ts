@@ -123,8 +123,8 @@ export const api = {
   },
   sessions: {
     state: () => call<SessionState>("sessions.state"),
-    create: (p: { day: string; period: Period; note?: string; copy_from?: number | null }) => call<SessionState & { id: number }>("sessions.create", p),
-    update: (id: number, p: { day?: string; period?: Period; note?: string }) => call<SessionState>("sessions.update", { id, ...p }),
+    create: (p: { day: string; period: Period; note?: string; copy_from?: number | null; start_time?: string; end_time?: string }) => call<SessionState & { id: number }>("sessions.create", p),
+    update: (id: number, p: { day?: string; period?: Period; note?: string; start_time?: string; end_time?: string }) => call<SessionState>("sessions.update", { id, ...p }),
     remove: (id: number) => call<SessionState>("sessions.delete", { id }),
     open: (id: number) => call<SessionState>("sessions.open", { id }),
     stats: (exam_id?: number) => call<Stats>("sessions.stats", { exam_id }),

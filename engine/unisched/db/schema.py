@@ -119,6 +119,11 @@ MIGRATIONS: list[list[str]] = [
         "INSERT INTO sessions (id, exam_id, day, period) VALUES (1, 1, date('now', 'localtime'), 'morning')",
         "INSERT OR REPLACE INTO kv (key, value) VALUES ('current_session', '1')",
     ],
+    # 4: several sessions in a morning or an evening, each with its hours ("09:00", "11:00")
+    [
+        "ALTER TABLE sessions ADD COLUMN start_time TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE sessions ADD COLUMN end_time TEXT NOT NULL DEFAULT ''",
+    ],
 ]
 
 

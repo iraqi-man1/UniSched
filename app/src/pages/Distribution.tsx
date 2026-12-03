@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Accessibility, Building2, Crown, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, Undo2, UserPlus, UserX, X } from "lucide-react";
+import { Accessibility, Building2, Clock, Crown, DoorClosed, Eraser, GripVertical, MapPin, Plus, Search, Shuffle, TriangleAlert, Undo2, UserPlus, UserX, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, floorLabel, useI18n, type Key } from "../lib/i18n";
 import { navigate } from "../lib/router";
@@ -62,7 +62,7 @@ export default function DistributionPage({ id }: { id?: string }) {
   }, [shown]);
   // fewest duties in this exam first, so the fair choice is at the top
   const freePeople = (free.data ?? []).filter((c) => !c.hall_id && (!freeQuery || c.name.includes(freeQuery) || c.specialty.includes(freeQuery)))
-    .sort((a, b) => Number(a.same_day) - Number(b.same_day) || a.duties - b.duties);
+    .sort((a, b) => Number(!!a.clash) - Number(!!b.clash) || a.same_day - b.same_day || a.duties - b.duties);
   const s = summary.data;
 
   const assign = async (hall: Hall, staffId: number, slot?: number, moveOk = false) => {
@@ -288,13 +288,14 @@ export default function DistributionPage({ id }: { id?: string }) {
               <div className="max-h-[60vh] overflow-auto p-2">
                 {!freePeople.length && <p className="p-3 text-center text-[12.5px] text-muted">{t("dist.noneFree")}</p>}
                 {freePeople.map((c) => (
-                  <div key={c.id} draggable onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(c.id)); e.dataTransfer.effectAllowed = "move"; setDragging({ id: c.id, hall: 0 }); }}
+                  <div key={c.id} draggable={!c.clash} title={c.clash ? t("dist.clash", { time: c.clash }) : undefined} onDragStart={(e) => { e.dataTransfer.setData("text/staff", String(c.id)); e.dataTransfer.effectAllowed = "move"; setDragging({ id: c.id, hall: 0 }); }}
                     onDragEnd={() => { setDragging(null); setDragOver(null); setOverSlot(null); }}
-                    className="flex cursor-grab items-center gap-2 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-2 active:cursor-grabbing">
+                    className={cn("flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px]", c.clash ? "opacity-50" : "cursor-grab hover:bg-surface-2 active:cursor-grabbing")}>
                     <GripVertical className="size-3.5 shrink-0 text-muted/60" />
                     <span className="min-w-0 flex-1 truncate">{c.name}</span>
                     {c.ground_only && <span title={t("staff.groundOnly")}><Accessibility className="size-3.5 text-warning" /></span>}
-                    {c.same_day && <span title={t("dist.sameDay")} className="size-1.5 shrink-0 rounded-full bg-warning" />}
+                    {c.clash ? <span title={t("dist.clash", { time: c.clash })}><Clock className="size-3.5 text-muted" /></span>
+                      : c.same_day > 0 && <span title={t("dist.sameDayN", { n: c.same_day })} className="size-1.5 shrink-0 rounded-full bg-warning" />}
                     <span className="shrink-0 text-[11px] text-muted">{t(`roleShort.${c.role}` as Key)}</span>
                     <span title={t("dist.dutiesHint")} className={cn("tabular grid h-5 min-w-5 shrink-0 place-items-center rounded px-1 text-[11px]", c.duties ? "bg-surface-2 text-fg" : "bg-accent-soft text-accent-strong dark:text-accent")}>{c.duties}</span>
                   </div>
@@ -356,7 +357,7 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
     api.dist.candidates(target.hall.id).then(setList);
   }, [target]);
   const shown = (list ?? []).filter((c) => !q || c.name.includes(q) || c.specialty.includes(q))
-    .sort((a, b) => Number(a.floor_blocked || a.specialty_blocked) - Number(b.floor_blocked || b.specialty_blocked));
+    .sort((a, b) => Number(a.floor_blocked || a.specialty_blocked || !!a.clash) - Number(b.floor_blocked || b.specialty_blocked || !!b.clash));
   return (
     <Dialog open={!!target} onClose={onClose} title={`${t("dist.pick")} — ${target?.hall.name ?? ""}`} description={t("dist.slot", { n: target?.slot ?? 1 })}>
       <div className="grid gap-3">
@@ -364,13 +365,13 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => Math.min(shown.length - 1, a + 1)); }
             if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => Math.max(0, a - 1)); }
-            if (e.key === "Enter" && shown[active] && !shown[active].floor_blocked && !shown[active].specialty_blocked) onPick(shown[active]);
+            if (e.key === "Enter" && shown[active] && !shown[active].floor_blocked && !shown[active].specialty_blocked && !shown[active].clash) onPick(shown[active]);
           }} />
         <div className="max-h-[50vh] overflow-auto rounded-md border border-border">
           {!list && <div className="grid gap-2 p-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-8" />)}</div>}
           {list && !shown.length && <p className="p-4 text-center text-[13px] text-muted">{t("dist.noCandidates")}</p>}
           {shown.map((c, i) => (
-            <button key={c.id} onMouseEnter={() => setActive(i)} onClick={() => onPick(c)} disabled={c.floor_blocked || c.specialty_blocked}
+            <button key={c.id} onMouseEnter={() => setActive(i)} onClick={() => onPick(c)} disabled={c.floor_blocked || c.specialty_blocked || !!c.clash}
               className={cn("flex w-full items-center gap-2 border-b border-border px-3 py-2 text-start text-[13px] last:border-0 disabled:opacity-50", i === active && "bg-surface-2")}>
               <span className="min-w-0 flex-1">
                 <span className={cn("block truncate font-medium", c.hall_id && "text-muted")}>{c.name}</span>
@@ -378,7 +379,8 @@ function PickDialog({ target, onClose, onPick }: { target: { hall: Hall; slot: n
               </span>
               {c.ground_only && <Badge tone={c.floor_blocked ? "danger" : "warning"}><Accessibility />{t("dist.groundOnly")}</Badge>}
               {c.own_specialty && <Badge tone={c.specialty_blocked ? "danger" : "warning"}>{t("dist.ownSpecialty")}</Badge>}
-              {c.same_day && <Badge tone="warning">{t("dist.sameDay")}</Badge>}
+              {c.clash ? <Badge tone="danger"><Clock />{t("dist.clash", { time: c.clash })}</Badge>
+                : c.same_day > 0 && <Badge tone="warning">{t("dist.sameDayN", { n: c.same_day })}</Badge>}
               <span title={t("dist.dutiesHint")} className="tabular text-[11.5px] text-muted">{t("dist.dutiesN", { n: c.duties })}</span>
               {c.hall_id ? <Badge>{t("dist.alreadyIn", { hall: c.hall_name })}</Badge> : <Badge tone="success">{t("dist.free")}</Badge>}
             </button>
@@ -510,8 +512,8 @@ function SubstituteDialog({ target, onClose }: { target: { hall: Hall; person: P
     setList(null); setQ(""); setNote(""); setPick(null);
     api.dist.candidates(target.hall.id).then(setList).catch((e) => toast.fail(e));
   }, [target, toast]);
-  const shown = (list ?? []).filter((c) => !c.hall_id && !c.floor_blocked && !c.specialty_blocked && (!q || c.name.includes(q) || c.specialty.includes(q)))
-    .sort((a, b) => Number(a.same_day) - Number(b.same_day) || a.duties - b.duties);
+  const shown = (list ?? []).filter((c) => !c.hall_id && !c.floor_blocked && !c.specialty_blocked && !c.clash && (!q || c.name.includes(q) || c.specialty.includes(q)))
+    .sort((a, b) => a.same_day - b.same_day || a.duties - b.duties);
   const save = async () => {
     if (!target) return;
     setBusy(true);
@@ -546,7 +548,7 @@ function SubstituteDialog({ target, onClose }: { target: { hall: Hall; person: P
                 <span className="block truncate font-medium">{c.name}</span>
                 <span className="block truncate text-[11.5px] text-muted">{t(`role.${c.role}` as Key)}{c.specialty && ` · ${c.specialty}`}</span>
               </span>
-              {c.same_day && <Badge tone="warning">{t("dist.sameDay")}</Badge>}
+              {c.same_day > 0 && <Badge tone="warning">{t("dist.sameDayN", { n: c.same_day })}</Badge>}
               <span className="tabular text-[11.5px] text-muted">{t("dist.dutiesN", { n: c.duties })}</span>
             </button>
           ))}

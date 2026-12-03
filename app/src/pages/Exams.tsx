@@ -4,7 +4,7 @@ import { api } from "../lib/engine";
 import { errorText, useI18n } from "../lib/i18n";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import { dayLabel, periodKey } from "../lib/dates";
+import { dayLabel, hoursText, periodKey } from "../lib/dates";
 import type { ExamInfo, Session } from "../lib/types";
 import { Card, CardHeader, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -65,7 +65,7 @@ export default function ExamsPage() {
                   <span className="grid size-9 shrink-0 place-items-center rounded-md bg-surface-2"><PeriodIcon p={x.period} className="size-[18px]" /></span>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-[13.5px] font-semibold">{x.day ? dayLabel(x.day, lang, true) : t("ses.noDay")}</div>
-                    <div className="truncate text-[12px] text-muted">{t(periodKey(x.period))}{x.note && ` · ${x.note}`}</div>
+                    <div className="truncate text-[12px] text-muted">{t(periodKey(x.period))}{x.start_time && <> · <span dir="ltr" className="tabular">{hoursText(x)}</span></>}{x.note && ` · ${x.note}`}</div>
                   </div>
                   <div className="hidden w-36 sm:block">
                     <div className="mb-1 flex justify-between text-[11.5px] text-muted"><span>{t("ses.filled")}</span><span dir="ltr" className="tabular">{x.filled}/{s.needed}</span></div>

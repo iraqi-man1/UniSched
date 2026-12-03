@@ -134,9 +134,11 @@ def candidates(ctx, hall_id: int | None = None, query: str = "") -> list[dict]:
     rows = ctx.db.all(sql, args)
     duties = sessions.duty_counts(ctx)
     same_day = sessions.busy_same_day(ctx)
+    clash = sessions.clashes(ctx)
     for r in rows:
         r["duties"] = duties.get(r["id"], 0)  # in this exam, this session included
-        r["same_day"] = r["id"] in same_day  # already invigilates in the other session that day
+        r["same_day"] = same_day.get(r["id"], 0)  # other sessions they already invigilate that day
+        r["clash"] = clash.get(r["id"])  # hours of an overlapping session they are in: cannot be picked
         r["own_specialty"] = same_field(r["specialty"], labels)
         # with the own-department rule, these are listed but cannot be picked
         r["specialty_blocked"] = strict and r["own_specialty"]
@@ -166,6 +168,10 @@ def assign(ctx, hall_id: int, staff_id: int, slot: int | None = None, move: bool
     if s["ground_only"] and h["floor"] != 0:
         raise ServiceError("ground_only", "This person can only be on the ground floor",
                            {"name": s["name"], "hall": h["name"]})
+    clash = sessions.clashes(ctx).get(staff_id)
+    if clash:
+        raise ServiceError("time_clash", "Already invigilating a session at the same time",
+                           {"name": s["name"], "time": clash})
     current = ctx.db.one(
         "SELECT a.hall_id, a.slot, h.name AS hall_name FROM assignments a JOIN halls h ON h.id = a.hall_id WHERE a.staff_id = ?",
         (staff_id,))
@@ -293,17 +299,20 @@ def auto(ctx, roles: list[str] | None = None, keep_existing: bool = True, shuffl
                     WHERE s.exempt = 0 AND s.role IN ({marks})
                     AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.staff_id = s.id)
                     ORDER BY s.name""", roles).fetchall()]
-        # fair share: inside each role, whoever has invigilated least in this exam goes first,
-        # and someone already busy in the other session of the same day goes last
+        # fair share: inside each role, whoever has fewest sessions that day goes first, then whoever
+        # has invigilated least in this exam; people repeat in a day only when there are not enough.
+        # Someone in a session at the same hours is left out altogether.
         duties = sessions.duty_counts(ctx, exclude_current=True)
         same_day = sessions.busy_same_day(ctx)
+        clash = sessions.clashes(ctx)
+        pool = [p for p in pool if p["id"] not in clash]
         ordered = []
         for role in ROLE_ORDER:
             g = [p for p in pool if p["role"] == role]
             if shuffle:
                 rng.shuffle(g)
             if fair:
-                g.sort(key=lambda p: (p["id"] in same_day, duties.get(p["id"], 0)))  # stable: ties stay shuffled
+                g.sort(key=lambda p: (same_day.get(p["id"], 0), duties.get(p["id"], 0)))  # stable: ties stay shuffled
             ordered.extend(g)
 
         floor_of = {h["id"]: h["floor"] for h in halls}
@@ -398,6 +407,10 @@ def substitute(ctx, staff_id: int, substitute_id: int | None = None, note: str =
                            (substitute_id,))
         if where:
             raise ServiceError("already_assigned", "Already in another hall", {"name": sub["name"], "hall": where["name"]})
+        clash = sessions.clashes(ctx).get(int(substitute_id))
+        if clash:
+            raise ServiceError("time_clash", "Already invigilating a session at the same time",
+                               {"name": sub["name"], "time": clash})
         h = _hall(ctx, a["hall_id"])
         if sub["ground_only"] and h["floor"] != 0:
             raise ServiceError("ground_only", "This person can only be on the ground floor",

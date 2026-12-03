@@ -440,3 +440,41 @@ def test_migration_keeps_old_distribution(tmp_path):
     assert db.scalar("SELECT COUNT(*) FROM assignments") == 1
     assert db.scalar("SELECT value FROM kv WHERE key = 'current_session'") == "1"
     assert db.scalar("SELECT COUNT(*) FROM sessions") == 1
+
+
+
+def test_several_sessions_in_a_morning_with_hours(d):
+    """Three sessions in one morning; people repeat in a day only when there are not enough,
+    and nobody is in two sessions whose hours overlap."""
+    ids = [call(d, "staff.create", data={"name": f"T{i}", "role": "teacher"})["id"] for i in range(4)]
+    hall = call(d, "halls.create", data={"name": "A", "proctors_needed": 3})
+    day = "2026-12-06"
+    first = call(d, "sessions.state")["session"]["id"]
+    call(d, "sessions.update", id=first, day=day, period="morning", start_time="09:00", end_time="10:30")
+    call(d, "dist.auto", seed=1)
+    on1 = {p["id"] for p in call(d, "halls.list")[0]["proctors"]}
+    s2 = call(d, "sessions.create", day=day, period="morning", start_time="11:00", end_time="12:30")
+    assert s2["session"]["start_time"] == "11:00"
+    call(d, "dist.auto", seed=2)
+    on2 = {p["id"] for p in call(d, "halls.list")[0]["proctors"]}
+    assert len(on1) == len(on2) == 3
+    assert set(ids) - on1 <= on2  # whoever sat out the first session goes first in the second
+    left = next(c for c in call(d, "dist.candidates") if c["id"] in on1 and c["hall_id"] is None) \
+        if len(on1 - on2) else None
+    assert left is None or left["same_day"] == 1
+    for bad, code in (({"start_time": "11:00", "end_time": "12:00"}, "session_exists"),
+                      ({"start_time": "13:00", "end_time": "12:00"}, "bad_time"),
+                      ({"start_time": "9:5"}, "bad_time")):
+        with pytest.raises(ServiceError) as e:
+            call(d, "sessions.create", day=day, period="morning", **bad)
+        assert e.value.code == code
+    # 12:00-13:00 overlaps 11:00-12:30: its people are left out, and cannot be put in by hand
+    call(d, "sessions.create", day=day, period="morning", start_time="12:00", end_time="13:00")
+    call(d, "dist.auto", seed=3)
+    on3 = {p["id"] for p in call(d, "halls.list")[0]["proctors"]}
+    assert on3 and not (on3 & on2)
+    with pytest.raises(ServiceError) as e:
+        call(d, "dist.assign", hall_id=hall["id"], staff_id=next(iter(on2)), grow=True)
+    assert e.value.code == "time_clash"
+    assert all(c["clash"] == "11:00-12:30" for c in call(d, "dist.candidates") if c["id"] in on2)
+    assert [s["start_time"] for s in call(d, "sessions.list")] == ["09:00", "11:00", "12:00"]

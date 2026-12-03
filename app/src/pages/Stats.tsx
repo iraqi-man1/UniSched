@@ -5,7 +5,7 @@ import { useI18n, type Key } from "../lib/i18n";
 import { useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
 import { downloadBase64, pickSavePath } from "../lib/files";
-import { dayShort, periodKey, weekday } from "../lib/dates";
+import { dayShort, hoursText, periodKey, weekday } from "../lib/dates";
 import type { StatPerson } from "../lib/types";
 import { Card, Page, PageHeader } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -136,7 +136,7 @@ function SessionsOf({ p, lang }: { p: StatPerson; lang: "ar" | "en" }) {
         <span key={i} className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-1 text-[12px]">
           <PeriodIcon p={x.period} className="size-3.5" />
           <span>{x.day ? `${weekday(x.day, lang)} ${dayShort(x.day)}` : t("ses.noDay")}</span>
-          <span className="text-muted">· {t(periodKey(x.period))} · {x.hall}</span>
+          <span className="text-muted">· {x.start_time ? <span dir="ltr" className="tabular">{hoursText(x)}</span> : t(periodKey(x.period))} · {x.hall}</span>
           {x.head && <Crown className="size-3.5 text-accent-strong dark:text-accent" />}
         </span>
       ))}

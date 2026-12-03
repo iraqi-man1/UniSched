@@ -58,7 +58,11 @@ export interface Candidate {
   hall_id: number | null; hall_name: string | null; slot: number | null; own_specialty: boolean;
   ground_only: boolean; floor_blocked: boolean; specialty_blocked: boolean;
   /** duties in this exam so far, and whether they invigilate in the other session of this day */
-  duties: number; same_day: boolean;
+  duties: number;
+  /** other sessions they invigilate that day */
+  same_day: number;
+  /** hours of an overlapping session they are in: cannot be picked */
+  clash: string | null;
 }
 
 export interface Assignment { hall_id: number; staff_id: number; slot: number; head?: number | boolean }
@@ -113,7 +117,8 @@ export interface DownloadStatus {
 export interface SearchHit { type: "staff" | "hall"; id: number; title: string; hint: string }
 
 export type Period = "morning" | "evening";
-export interface Session { id: number; exam_id: number; day: string; period: Period; note: string; current: boolean; filled: number; absences: number }
+export interface Session { id: number; exam_id: number; day: string; period: Period; note: string;
+  start_time: string; end_time: string; current: boolean; filled: number; absences: number }
 export interface Exam { id: number; name: string; notes: string }
 export interface SessionState { session: Session; sessions: Session[]; exam: Exam; needed: number }
 export interface ExamInfo extends Exam {
@@ -126,6 +131,6 @@ export interface Absence {
 export interface StatPerson {
   id: number; name: string; role: Role; specialty: string; exempt: boolean;
   duties: number; heads: number; absences: number; substitutions: number;
-  sessions: { session_id: number; day: string; period: Period; hall: string; head: boolean }[];
+  sessions: { session_id: number; day: string; period: Period; start_time: string; end_time: string; hall: string; head: boolean }[];
 }
 export interface Stats { exam: Exam | null; sessions: number; people: StatPerson[]; total: number; min: number; max: number; average: number }

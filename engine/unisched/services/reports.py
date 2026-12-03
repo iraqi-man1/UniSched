@@ -56,6 +56,7 @@ L = {
         "proctors": "المراقبون", "sign": "التوقيع", "name": "الاسم", "role": "الصفة", "specialty": "الاختصاص",
         "status": "الحالة", "exempt": "معفى", "available": "متاح", "row": "س", "front": "مقدمة القاعة",
         "head_mark": "رئيس القاعة", "morning": "الجلسة الصباحية", "evening": "الجلسة المسائية",
+        "hours": "من الساعة {a} إلى {b}", "hours_from": "الساعة {a}",
         "weekdays": ("الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"),
         "no_location": "بدون موقع", "page": "صفحة", "of": "من", "total_halls": "عدد القاعات",
         "total_seats": "عدد المقاعد", "total_proctors": "عدد المراقبين", "proctor": "المراقب",
@@ -68,6 +69,7 @@ L = {
         "proctors": "Invigilators", "sign": "Signature", "name": "Name", "role": "Role", "specialty": "Specialty",
         "status": "Status", "exempt": "Exempt", "available": "Available", "row": "R", "front": "Front of hall",
         "head_mark": "hall head", "morning": "Morning session", "evening": "Evening session",
+        "hours": "{a} to {b}", "hours_from": "at {a}",
         "weekdays": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
         "no_location": "No location", "page": "Page", "of": "of", "total_halls": "Halls",
         "total_seats": "Seats", "total_proctors": "Invigilators", "proctor": "Invigilator",
@@ -234,6 +236,9 @@ def session_text(ctx, lab: dict) -> str:
     """e.g. "الجلسة الصباحية — الأحد 2026-12-06"."""
     se = sessions_svc.state(ctx)["session"]
     parts = [lab[se["period"]]]
+    if se.get("start_time"):
+        parts[0] += " " + (lab["hours"] if se.get("end_time") else lab["hours_from"]).format(
+            a=se["start_time"], b=se.get("end_time"))
     if se["day"]:
         try:
             wd = lab["weekdays"][datetime.strptime(se["day"], "%Y-%m-%d").weekday()]

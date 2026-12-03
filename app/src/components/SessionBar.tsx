@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
-import { Archive, CalendarDays, Copy, Moon, Pencil, Plus, Sun, Trash2 } from "lucide-react";
+import { Archive, CalendarDays, Copy, Moon, Pencil, Plus, Sun, Trash2, X } from "lucide-react";
 import { api } from "../lib/engine";
 import { errorText, useI18n } from "../lib/i18n";
 import { navigate } from "../lib/router";
 import { dataChanged, useAsync, useDataChanged } from "../lib/useAsync";
 import { cn } from "../lib/utils";
-import { addDays, dayLabel, dayShort, periodKey, today, weekday } from "../lib/dates";
+import { addDays, dayLabel, dayShort, hoursText, isEvening, periodKey, shiftHours, today, weekday } from "../lib/dates";
 import type { Period, Session } from "../lib/types";
 import { Card } from "./ui/card";
 import { Button } from "./ui/button";
@@ -22,8 +22,9 @@ export const PeriodIcon = ({ p, className }: { p: Period; className?: string }) 
 /** "الأحد 6/12 · صباحي" */
 export function useSessionLabel() {
   const { t, lang } = useI18n();
-  return (s: Pick<Session, "day" | "period">, long = false) =>
-    [s.day ? (long ? dayLabel(s.day, lang) : `${weekday(s.day, lang)} ${dayShort(s.day)}`) : t("ses.noDay"), t(periodKey(s.period))].join(" · ");
+  return (s: Pick<Session, "day" | "period"> & Partial<Pick<Session, "start_time" | "end_time">>, long = false) =>
+    [s.day ? (long ? dayLabel(s.day, lang) : `${weekday(s.day, lang)} ${dayShort(s.day)}`) : t("ses.noDay"), t(periodKey(s.period)),
+      hoursText(s)].filter(Boolean).join(" · ");
 }
 
 /** The exam's sessions as chips: the current one is highlighted, a click opens another. */
@@ -69,7 +70,9 @@ export function SessionBar({ className }: { className?: string }) {
             <PeriodIcon p={x.period} className="size-4" />
             <span className="grid leading-tight">
               <span className={cn("text-[13px]", x.current ? "font-semibold" : "font-medium")}>{x.day ? `${weekday(x.day, lang)} ${dayShort(x.day)}` : t("ses.noDay")}</span>
-              <span className="text-[11px] text-muted">{t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{s?.needed ?? 0}</span></span>
+              <span className="text-[11px] text-muted">
+                {x.start_time ? <span dir="ltr" className="tabular">{hoursText(x)}</span> : t(periodKey(x.period))} · <span dir="ltr" className="tabular">{x.filled}/{s?.needed ?? 0}</span>
+              </span>
             </span>
           </button>
         ))}
@@ -92,6 +95,8 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
   const [day, setDay] = useState(today());
   const [period, setPeriod] = useState<Period>("morning");
   const [note, setNote] = useState("");
+  const [start, setStart] = useState("");
+  const [end, setEnd] = useState("");
   const [copyIt, setCopyIt] = useState(false);
   const [busy, setBusy] = useState(false);
   const label = useSessionLabel();
@@ -99,19 +104,27 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
 
   useEffect(() => {
     if (!open) return;
-    if (edit) { setDay(edit.day || today()); setPeriod(edit.period); setNote(edit.note); return; }
-    // the next session after the current one: its evening, or the next morning
+    if (edit) { setDay(edit.day || today()); setPeriod(edit.period); setNote(edit.note); setStart(edit.start_time); setEnd(edit.end_time); return; }
     const base = from;
-    if (base?.day && base.period === "morning") { setDay(base.day); setPeriod("evening"); }
-    else { setDay(base?.day ? addDays(base.day, 1) : today()); setPeriod("morning"); }
+    if (base?.day && base.end_time) {
+      // with hours: the next session the same day, right after this one and as long
+      const s0 = base.end_time, e0 = shiftHours(base.start_time, base.end_time, s0);
+      setDay(base.day); setStart(s0); setEnd(e0 > s0 ? e0 : ""); setPeriod(isEvening(s0) ? "evening" : base.period);
+    } else {
+      // the next session after the current one: its evening, or the next morning
+      if (base?.day && base.period === "morning") { setDay(base.day); setPeriod("evening"); }
+      else { setDay(base?.day ? addDays(base.day, 1) : today()); setPeriod("morning"); }
+      setStart(""); setEnd("");
+    }
     setNote(""); setCopyIt(!!copy);
   }, [open, edit, copy, from]);
 
   const save = async () => {
     setBusy(true);
     try {
-      if (edit) await api.sessions.update(edit.id, { day, period, note });
-      else await api.sessions.create({ day, period, note, copy_from: copyIt && from ? from.id : null });
+      const hours = { start_time: start, end_time: start ? end : "" };
+      if (edit) await api.sessions.update(edit.id, { day, period, note, ...hours });
+      else await api.sessions.create({ day, period, note, ...hours, copy_from: copyIt && from ? from.id : null });
       dataChanged();
       onClose();
     } catch (e) { toast.error(errorText(t, e)); } finally { setBusy(false); }
@@ -127,6 +140,18 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
             { value: "morning", label: t("ses.morning"), icon: <Sun /> }, { value: "evening", label: t("ses.evening"), icon: <Moon /> },
           ]} />
         </Field>
+        <Field label={<>{t("ses.hours")} <span className="font-normal text-muted">({t("optional")})</span></>} hint={t("ses.hoursHint")}>
+          <div className="flex items-center gap-2" dir="ltr">
+            <TimeInput label={t("ses.from")} value={start} onChange={(v) => {
+              setStart(v);
+              if (v) setPeriod(isEvening(v) ? "evening" : "morning");
+              if (v && start && end) { const e = shiftHours(start, end, v); if (e > v) setEnd(e); }
+            }} />
+            <span className="text-muted">–</span>
+            <TimeInput label={t("ses.to")} value={end} disabled={!start} onChange={setEnd} />
+            {start && <Button size="iconSm" variant="ghost" aria-label={t("ses.clearHours")} title={t("ses.clearHours")} onClick={() => { setStart(""); setEnd(""); }}><X /></Button>}
+          </div>
+        </Field>
         <Field label={<>{t("ses.note")} <span className="font-normal text-muted">({t("optional")})</span></>}>
           {(i) => <Input id={i} value={note} placeholder={t("ses.notePh")} onChange={(e) => setNote(e.target.value)} />}
         </Field>
@@ -137,5 +162,15 @@ export function SessionDialog({ open, edit, copy, current, onClose }: {
         <p className="flex items-start gap-2 text-[12px] text-muted"><CalendarDays className="mt-0.5 size-3.5 shrink-0" />{t("ses.hint")}</p>
       </div>
     </Dialog>
+  );
+}
+
+function TimeInput({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  return (
+    <label className={cn("flex flex-1 items-center gap-2 rounded-md border border-border bg-surface px-3 focus-within:border-brand", disabled && "opacity-50")}>
+      <span className="text-[12px] text-muted">{label}</span>
+      <input type="time" step={300} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
+        className="tabular h-9 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none" />
+    </label>
   );
 }

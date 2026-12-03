@@ -41,3 +41,14 @@ export function dayShort(iso: string): string {
   return d ? `${d.getDate()}/${d.getMonth() + 1}` : "";
 }
 export const periodKey = (p: Period) => (p === "morning" ? "ses.morning" : "ses.evening") as "ses.morning" | "ses.evening";
+
+/** "09:00–10:30", "09:00", or "" */
+export const hoursText = (s: { start_time?: string; end_time?: string }) =>
+  s.start_time ? (s.end_time ? `${s.start_time}–${s.end_time}` : s.start_time) : "";
+
+const mins = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const hhmm = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}`;
+/** the same length of time, starting at `from` */
+export const shiftHours = (start: string, end: string, from: string) =>
+  start && end && from ? hhmm(mins(from) + (mins(end) - mins(start))) : "";
+export const isEvening = (t: string) => !!t && mins(t) >= 12 * 60;
